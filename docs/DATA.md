@@ -1,0 +1,29 @@
+# Data
+
+All layers below are public items on the County of San Mateo ArcGIS portal (smcmaps.maps.arcgis.com), owned by the county's main GIS account and updated in November 2026. They were readable without a sign-in in a survey on 2026-11-23. GeoJSON export has not been tested yet; verifying it is the first task.
+
+## Starter scenario layers
+
+| Layer id | Name | Type in the lab | Geometry | Features | Fields | Service layer URL |
+| --- | --- | --- | --- | --- | --- | --- |
+| `zip-areas` | Zip Code Areas | A1 lookup zones | Polygon | 33 | ZIP_CODE, PO_NAME, POPULATION, POP_SQMI, SQMI | https://services.arcgis.com/yq3FgOI44hYHAFVZ/arcgis/rest/services/Zip_Code_Areas/FeatureServer/0 |
+| `zip-points` | Zip Code Points | P1 name only | Point | 38 | ZIP_CODE, PO_NAME, ZIP_TYPE, POPULATION, POP_SQMI, SQMI | https://services.arcgis.com/yq3FgOI44hYHAFVZ/arcgis/rest/services/Zip_Code_Points/FeatureServer/0 |
+| `caltrain-stations` | Caltrain Railway Stations | P0 location only | Point | 33 | OBJECTID only | https://services.arcgis.com/yq3FgOI44hYHAFVZ/arcgis/rest/services/Caltrain_Railway_Stations/FeatureServer/0 |
+| `libraries` | Libraries | P2 with attributes | Point | 34 | Name, Address, Zip, City, Website | https://services.arcgis.com/yq3FgOI44hYHAFVZ/arcgis/rest/services/Libraries/FeatureServer/0 |
+| `supervisor-districts` | Supervisor Districts | A1 lookup zones (context) | Polygon | 5 | District, Supervisor, LandArea | https://services.arcgis.com/yq3FgOI44hYHAFVZ/arcgis/rest/services/Supervisor_Districts/FeatureServer/0 |
+| `cities` | City Boundaries SMC | A3 overlapping zones (context) | Polygon | 55 | ABBREVIATION, COMMONNAME, NAME, UNINCORPORATED | https://services.arcgis.com/yq3FgOI44hYHAFVZ/arcgis/rest/services/City_Boundaries_SMC/FeatureServer/0 |
+
+## Snapshot procedure
+
+1. Query each layer with `<url>/query?where=1=1&outFields=*&outSR=4326&f=geojson`, paging with `resultOffset` and `resultRecordCount` (the services cap one request at 2,000 features).
+2. Check the feature count against the service's count (`<url>/query?where=1=1&returnCountOnly=true&f=json`) and against the table above.
+3. Write `public/data/<layer-id>/features.geojson` and `public/data/<layer-id>/meta.json` (name, source URL, snapshot date, feature count, field list).
+4. If GeoJSON export fails for a layer, fall back to `f=json` and convert Esri JSON to GeoJSON in the script. Record which path each layer used in `meta.json`.
+
+## Later layers
+
+The motivation document lists one layer per data type (P0 to P6, L1 to L3, A1 to A7), including Building Footprints, FEMA Zones, Fault Traces, Streams, County Roads and Census Tracts, Block Groups and Blocks. Add them by scenario, not all at once.
+
+## Attribution
+
+Show "Data: County of San Mateo" with the source URL and snapshot date wherever a layer is displayed.
