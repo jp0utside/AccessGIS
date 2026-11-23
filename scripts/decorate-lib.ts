@@ -37,7 +37,13 @@ const round = (n: number, places: number): number => {
   return Math.round(n * f) / f;
 };
 const roundM = (m: number): number => round(m, 1);
-const roundDeg = (d: number): number => round(d, 1);
+/** One decimal place, without letting the rounding push a bearing into the next sector. */
+const roundDeg = (d: number): number => {
+  const rounded = round(d, 1) % 360;
+  if (sectorOf(rounded) === sectorOf(d)) return rounded;
+  const down = Math.floor(d * 10) / 10;
+  return sectorOf(down) === sectorOf(d) ? down : Math.ceil(d * 10) / 10;
+};
 const roundCoord = (c: number): number => round(c, 6);
 
 export function distanceM(a: LonLat, b: LonLat): number {

@@ -1,0 +1,216 @@
+// Handlers for the core commands. They change the session and return facts; they never
+// announce, draw or compute spatial facts. Everything spatial comes from the decoration files.
+
+import { layerDef } from '../data/catalog';
+import type { Session } from '../session/session';
+import type { CommandRegistry } from './registry';
+import type { CommandArgs, CommandId, CommandResult, Fact } from './types';
+
+const formatValue = (value: string | number | null | undefined): string => {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number') return value.toLocaleString('en-US', { maximumFractionDigits: 1 });
+  return value;
+};
+
+/** Core commands that are in the vocabulary but not built yet. They report "not available". */
+export const NOT_YET_AVAILABLE: CommandId[] = [
+  'focus.parent',
+  'focus.child',
+  'info.around',
+  'info.containedBy',
+  'filter.set',
+  'filter.clear',
+  'mode.settings',
+];
+
+export function registerCoreCommands(registry: CommandRegistry, session: Session): () => void {
+  const step = (command: 'focus.next' | 'focus.prev'): CommandResult => {
+    const ids = session.orderIds();
+    if (ids.length === 0) return { kind: 'blocked', command, reason: 'empty' };
+    const forward = command === 'focus.next';
+    const current = session.focusId === null ? -1 : ids.indexOf(session.focusId);
+    let next: number;
+    let wrapped = false;
+    if (current === -1) next = forward ? 0 : ids.length - 1;
+    else {
+      next = current + (forward ? 1 : -1);
+      if (next >= ids.length) {
+        next = 0;
+        wrapped = true;
+      } else if (next < 0) {
+        next = ids.length - 1;
+        wrapped = true;
+      }
+    }
+    const from = session.focusFacts();
+    const toId = ids[next]!;
+    const link = from ? session.linkBetween(from.id, toId) : null;
+    session.setFocus(toId);
+    return {
+      kind: 'moved',
+      command,
+      via: 'order',
+      from,
+      to: session.facts(toId),
+      position: { index: next + 1, total: ids.length },
+      wrapped,
+      ...(link ? { distanceM: link.distanceM, bearingDeg: link.bearingDeg } : {}),
+    };
+  };
+
+  function changeLayer(command: 'layer.select' | 'layer.next', layerId?: string): CommandResult {
+    if (!layerId || !session.scenario.layers.has(layerId))
+      return { kind: 'blocked', command, reason: 'unknown-layer' };
+    session.setLayer(layerId);
+    const first = session.layer.order.order[0];
+    if (first !== undefined) session.setFocus(first, false);
+    const def = layerDef(layerId);
+    return {
+      kind: 'layerChanged',
+      command,
+      layerId,
+      layerName: def.name,
+      noun: def.noun,
+      count: session.layer.features.size,
+      focus: session.focusFacts(),
+    };
+  }
+
+  const handlers: Partial<Record<CommandId, (args: CommandArgs) => CommandResult>> = {
+    'focus.next': () => step('focus.next'),
+    'focus.prev': () => step('focus.prev'),
+
+    'focus.neighbor': ({ direction }) => {
+      const command = 'focus.neighbor';
+      if (!direction) return { kind: 'blocked', command, reason: 'bad-arguments' };
+      const from = session.focusFacts();
+      if (!from) return { kind: 'blocked', command, reason: 'no-focus' };
+      const link = session.layer.neighbors.features[String(from.id)]?.sectors[direction];
+      if (!link) return { kind: 'blocked', command, reason: 'no-neighbor', direction };
+      session.setFocus(link.id);
+      return {
+        kind: 'moved',
+        command,
+        via: 'neighbor',
+        from,
+        to: session.facts(link.id),
+        direction,
+        distanceM: link.distanceM,
+        bearingDeg: link.bearingDeg,
+      };
+    },
+
+    'focus.jumpTo': ({ id, layerId }) => {
+      const command = 'focus.jumpTo';
+      if (id === undefined) return { kind: 'blocked', command, reason: 'bad-arguments' };
+      if (layerId && layerId !== session.layerId) {
+        if (!session.scenario.layers.has(layerId))
+          return { kind: 'blocked', command, reason: 'unknown-layer' };
+        if (!session.has(id, layerId))
+          return { kind: 'blocked', command, reason: 'unknown-feature' };
+        session.setLayer(layerId);
+        session.setFocus(id, false);
+        return { kind: 'moved', command, via: 'jump', from: null, to: session.facts(id) };
+      }
+      if (!session.has(id)) return { kind: 'blocked', command, reason: 'unknown-feature' };
+      const from = session.focusFacts();
+      session.setFocus(id);
+      return { kind: 'moved', command, via: 'jump', from, to: session.facts(id) };
+    },
+
+    'focus.back': () => {
+      const command = 'focus.back';
+      let previous = session.popHistory();
+      // History entries from another layer are skipped.
+      while (previous && previous.layerId !== session.layerId) previous = session.popHistory();
+      if (!previous) return { kind: 'blocked', command, reason: 'no-history' };
+      const from = session.focusFacts();
+      session.setFocus(previous.id, false);
+      return { kind: 'moved', command, via: 'back', from, to: session.facts(previous.id) };
+    },
+
+    'info.describe': ({ level = 'standard' }) => {
+      const command = 'info.describe';
+      const feature = session.focusFacts();
+      if (!feature) return { kind: 'blocked', command, reason: 'no-focus' };
+      const def = layerDef(session.layerId);
+      const props = session.layer.features.get(feature.id)!.properties;
+      const specs = level === 'short' ? [] : def.describe[level];
+      const attributes: Fact[] = specs
+        .map((s) => ({ label: s.label, value: formatValue(props[s.field]) }))
+        .filter((f) => f.value !== '');
+      return { kind: 'described', command, feature, level, attributes };
+    },
+
+    'info.whereAmI': () => {
+      const command = 'info.whereAmI';
+      const feature = session.focusFacts();
+      if (!feature) return { kind: 'blocked', command, reason: 'no-focus' };
+      const hits = session.layer.containment.features[String(feature.id)] ?? {};
+      const zones = Object.entries(hits)
+        .filter(([, hit]) => hit.ids.length > 0)
+        .map(([layerId, hit]) => ({
+          layerId,
+          noun: layerDef(layerId).noun.one,
+          names: hit.ids
+            .slice(0, 3)
+            .map((id) => session.layerOf(layerId).features.get(id)?.label ?? '')
+            .filter(Boolean),
+        }));
+      return { kind: 'where', command, feature, zones };
+    },
+
+    'info.overview': () => {
+      const layer = session.layer;
+      const def = layerDef(session.layerId);
+      return {
+        kind: 'overview',
+        command: 'info.overview',
+        layerName: def.name,
+        noun: def.noun,
+        count: layer.features.size,
+        cellCount: layer.order.cells.length,
+        top: layer.salience.order.slice(0, 3).map((id) => layer.features.get(id)?.label ?? ''),
+        basis: layer.salience.basis,
+      };
+    },
+
+    'view.zoom': ({ dir }) =>
+      dir
+        ? { kind: 'view', command: 'view.zoom', action: 'zoom', dir }
+        : { kind: 'blocked', command: 'view.zoom', reason: 'bad-arguments' },
+
+    'view.pan': ({ direction }) =>
+      direction
+        ? { kind: 'view', command: 'view.pan', action: 'pan', direction, stepM: session.stepM }
+        : { kind: 'blocked', command: 'view.pan', reason: 'bad-arguments' },
+
+    'view.fitFocus': () => {
+      const target = session.focusFacts();
+      if (!target) return { kind: 'blocked', command: 'view.fitFocus', reason: 'no-focus' };
+      return { kind: 'view', command: 'view.fitFocus', action: 'fit', target };
+    },
+
+    'view.setStep': ({ size }) => {
+      if (!size || size <= 0)
+        return { kind: 'blocked', command: 'view.setStep', reason: 'bad-arguments' };
+      session.stepM = size;
+      return { kind: 'view', command: 'view.setStep', action: 'step', stepM: size };
+    },
+
+    'layer.select': ({ layerId }) => changeLayer('layer.select', layerId),
+    'layer.next': () => {
+      const ids = session.scenario.layerIds;
+      const next = ids[(ids.indexOf(session.layerId) + 1) % ids.length];
+      return changeLayer('layer.next', next);
+    },
+
+    'mode.help': () => ({ kind: 'help', command: 'mode.help' }),
+    'mode.exit': () => ({ kind: 'exit', command: 'mode.exit' }),
+  };
+
+  const removers = Object.entries(handlers).map(([id, handler]) =>
+    registry.register(id as CommandId, handler!),
+  );
+  return () => removers.forEach((remove) => remove());
+}
