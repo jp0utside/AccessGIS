@@ -172,7 +172,9 @@ export function makeProjector(lat0: number): (p: Position) => [number, number] {
 function segmentsOf(feature: PolyFeature, project: (p: Position) => [number, number]): Seg[] {
   const segs: Seg[] = [];
   const polys =
-    feature.geometry.type === 'Polygon' ? [feature.geometry.coordinates] : feature.geometry.coordinates;
+    feature.geometry.type === 'Polygon'
+      ? [feature.geometry.coordinates]
+      : feature.geometry.coordinates;
   for (const poly of polys) {
     for (const ring of poly) {
       for (let i = 0; i < ring.length - 1; i++) {
@@ -446,7 +448,11 @@ export interface ZoneLayer {
   areasM2: number[];
 }
 
-export function prepareZoneLayer(id: string, index: IndexEntry[], features: AnyFeature[]): ZoneLayer {
+export function prepareZoneLayer(
+  id: string,
+  index: IndexEntry[],
+  features: AnyFeature[],
+): ZoneLayer {
   const polys = features as PolyFeature[];
   return { id, index, features: polys, areasM2: polys.map((f) => turfArea(f)) };
 }
@@ -586,9 +592,7 @@ export function buildSalience(
     else if (basis === 'area') score.set(f.id, turfArea(features[i]!));
     else score.set(f.id, -distanceM(f.point, center));
   });
-  const order = index
-    .map((f) => f.id)
-    .sort((a, b) => score.get(b)! - score.get(a)! || a - b);
+  const order = index.map((f) => f.id).sort((a, b) => score.get(b)! - score.get(a)! || a - b);
   const ranks: Record<string, number> = {};
   order.forEach((id, i) => (ranks[String(id)] = i + 1));
   return { basis, order, ranks };

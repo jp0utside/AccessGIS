@@ -63,7 +63,10 @@ describe('segmentation', () => {
     expect(entered).toMatchObject({ kind: 'cellEntered', cell: { count: cell.featureIds.length } });
     expect(session.focusId).toBe(cell.featureIds[0]);
     expect(session.scope).toEqual(cell.featureIds);
-    expect(registry.run('cell.enter')).toMatchObject({ kind: 'blocked', reason: 'already-in-cell' });
+    expect(registry.run('cell.enter')).toMatchObject({
+      kind: 'blocked',
+      reason: 'already-in-cell',
+    });
     for (let i = 0; i < cell.featureIds.length; i++) {
       registry.run('focus.next');
       expect(cell.featureIds).toContain(session.focusId);
@@ -127,7 +130,9 @@ describe('segmentation', () => {
     h.press('l');
     expect(h.ctx.session.layerId).toBe('caltrain-stations');
     expect(h.ctx.session.scope).toBeNull();
-    expect(h.lastSaid()).toMatch(/^Caltrain Railway Stations\. 33 Caltrain stations\. Cell 1 of 9: /);
+    expect(h.lastSaid()).toMatch(
+      /^Caltrain Railway Stations\. 33 Caltrain stations\. Cell 1 of 9: /,
+    );
     expect(h.ctx.registry.run('cell.next')).toMatchObject({ cell: { index: 2, total: 9 } });
   });
 
@@ -143,7 +148,9 @@ describe('direction', () => {
     h.manager.enter(createDirectionMode());
     const first = h.ctx.session.layer.order.order[0]!;
     expect(h.ctx.session.focusId).toBe(first);
-    expect(h.lastSaid()).toMatch(/^Direction\. You are at Half Moon Bay Library\. Neighbors to the /);
+    expect(h.lastSaid()).toMatch(
+      /^Direction\. You are at Half Moon Bay Library\. Neighbors to the /,
+    );
     expect(h.surface.last('highlight')![0]).toMatchObject({ id: first });
   });
 
@@ -156,7 +163,11 @@ describe('direction', () => {
     )!.id;
     registry.run('focus.jumpTo', { id: belmont });
     h.press('ArrowRight');
-    expect(lastResult()).toMatchObject({ kind: 'moved', command: 'focus.neighbor', direction: 'E' });
+    expect(lastResult()).toMatchObject({
+      kind: 'moved',
+      command: 'focus.neighbor',
+      direction: 'E',
+    });
     expect(focusLabel()).toBe('San Carlos Library');
     expect(h.lastSaid()).toBe('East, 1.7 miles: San Carlos Library, in San Carlos.');
     registry.run('focus.jumpTo', { id: belmont });
@@ -268,7 +279,10 @@ describe('focus-region', () => {
       const scenario = await loadStarter();
       const inside = [...scenario.layers.get('libraries')!.features.values()].filter(
         (f) =>
-          f.point[0] >= bbox[0] && f.point[0] <= bbox[2] && f.point[1] >= bbox[1] && f.point[1] <= bbox[3],
+          f.point[0] >= bbox[0] &&
+          f.point[0] <= bbox[2] &&
+          f.point[1] >= bbox[1] &&
+          f.point[1] <= bbox[3],
       );
       return {
         features: inside.slice(0, limit).map((f) => ({
@@ -345,8 +359,9 @@ describe('focus-region', () => {
     expect(session.focusId).toBe(listed.features[0]!.id);
     // Moving the region drops the old list.
     registry.run('region.move', { direction: 'S' });
-    expect(session.scope).toBeNull();
-    expect(registry.run('focus.next')).toMatchObject({ kind: 'moved', via: 'order' });
+    expect(session.scope).toEqual([]);
+    expect(registry.run('focus.next')).toMatchObject({ kind: 'blocked', reason: 'empty' });
+    expect(h.lastSaid()).toBe('No results yet. List what is inside first.');
   });
 
   it('says so when nothing is inside, when the service hits its limit, and when it fails', async () => {
@@ -438,7 +453,9 @@ describe('focus-region', () => {
   });
 
   it('builds the live query URL for the county service', () => {
-    const url = new URL(regionQueryUrl('https://example.test/FeatureServer/0', [-122.3, 37.5, -122.2, 37.6]));
+    const url = new URL(
+      regionQueryUrl('https://example.test/FeatureServer/0', [-122.3, 37.5, -122.2, 37.6]),
+    );
     expect(url.pathname).toBe('/FeatureServer/0/query');
     expect(url.searchParams.get('geometry')).toBe('-122.3,37.5,-122.2,37.6');
     expect(url.searchParams.get('geometryType')).toBe('esriGeometryEnvelope');
@@ -456,7 +473,11 @@ describe('mode manager', () => {
   it('Escape leaves any mode, in both profiles, and tells the host page', async () => {
     for (const profile of ['keyboard', 'switch2'] as const) {
       h = await makeHarness({ profile });
-      for (const make of [createSegmentationMode, createDirectionMode, () => createFocusRegionMode()]) {
+      for (const make of [
+        createSegmentationMode,
+        createDirectionMode,
+        () => createFocusRegionMode(),
+      ]) {
         const mode = make();
         h.manager.enter(mode);
         expect(h.manager.current).toBe(mode);

@@ -136,7 +136,8 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
     hasResults = false;
     generation++;
     if (ctx) {
-      ctx.session.scope = null;
+      // An empty scope: there is nothing to step through until a search has run.
+      ctx.session.scope = [];
       ctx.session.setFocus(null, false);
     }
   };
@@ -318,6 +319,9 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
             : result.label + '. ' + result.index + ' of ' + result.total + '.';
         case 'layerChanged':
           return (announceCore(result, c, mode) ?? '') + ' Region back in the middle.';
+        case 'blocked':
+          if (result.reason === 'empty') return 'No results yet. List what is inside first.';
+          return announceCore(result, c, mode);
         default:
           return announceCore(result, c, mode);
       }

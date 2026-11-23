@@ -15,7 +15,13 @@ import type {
   OrderFile,
   SalienceFile,
 } from '../../src/data/types';
-import { bearingDeg, distanceM, hilbertIndex, offSectorDeg, sectorOf } from '../../scripts/decorate-lib';
+import {
+  bearingDeg,
+  distanceM,
+  hilbertIndex,
+  offSectorDeg,
+  sectorOf,
+} from '../../scripts/decorate-lib';
 import { ringsToGeometry } from '../../scripts/esri-to-geojson';
 import { DATA_DIR } from './helpers';
 

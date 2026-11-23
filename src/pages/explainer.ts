@@ -1,0 +1,100 @@
+// "/modes/<mode-id>?scenario=<id>": what a mode is, its keys, and the way into the stage.
+
+import { scenarioDef } from '../data/catalog';
+import type { InputProfileId } from '../commands/types';
+import { PROFILES } from '../input/profiles';
+import type { Mode } from '../modes/types';
+import { h, exampleUrl, stageUrl } from './dom';
+import { renderPage } from './layout';
+
+const CONTEXT_LABEL: Record<string, string> = {
+  cells: 'Moving between cells',
+  features: 'Inside a cell',
+};
+
+function keyTable(mode: Mode, profile: InputProfileId): HTMLElement {
+  const rows: { key: string; does: string; when: string }[] = [];
+  for (const b of mode.bindings) {
+    if (b.profile !== profile) continue;
+    const when = b.when ? (CONTEXT_LABEL[b.when] ?? b.when) : 'Always';
+    if (rows.some((r) => r.key === b.keyLabel && r.does === b.does && r.when === when)) continue;
+    rows.push({ key: b.keyLabel, does: b.does, when });
+  }
+  rows.push({ key: 'Escape', does: 'Leave the map', when: 'Always' });
+  const label = PROFILES.find((p) => p.id === profile)!.label;
+  return h(
+    'table',
+    {},
+    h('caption', {}, 'Keys for the input profile: ' + label),
+    h(
+      'thead',
+      {},
+      h(
+        'tr',
+        {},
+        h('th', { scope: 'col' }, 'Key'),
+        h('th', { scope: 'col' }, 'What it does'),
+        h('th', { scope: 'col' }, 'When'),
+      ),
+    ),
+    h(
+      'tbody',
+      {},
+      rows.map((r) =>
+        h('tr', {}, h('th', { scope: 'row' }, r.key), h('td', {}, r.does), h('td', {}, r.when)),
+      ),
+    ),
+  );
+}
+
+export function renderExplainer(root: HTMLElement, mode: Mode, scenarioId: string | null): void {
+  const scenario = scenarioDef(scenarioId);
+  const layers: [string, string][] = [
+    ['Structure', mode.layers.structure],
+    ['Navigation', mode.layers.navigation],
+    ['Description', mode.layers.description],
+    ['Input', mode.layers.input],
+    ['Visual feedback', mode.layers.visual],
+  ];
+  renderPage(
+    root,
+    { title: mode.label, current: '/modes/' + mode.id + '?scenario=' + scenario.id },
+    h('h1', {}, mode.label),
+    h('p', { class: 'lead' }, mode.summary),
+    h(
+      'p',
+      {},
+      h(
+        'a',
+        { class: 'button', href: stageUrl(mode.id, scenario.id), 'data-testid': 'open-stage' },
+        'Open the test stage',
+      ),
+    ),
+    h(
+      'p',
+      {},
+      'The test stage fills the screen. Press Escape at any time to come back to this page. ',
+      'You can also ',
+      h('a', { href: exampleUrl(mode.id) }, 'try this mode on an example page'),
+      ', where the map sits among other content.',
+    ),
+    h('h2', {}, 'The five layers'),
+    h(
+      'dl',
+      { class: 'layers' },
+      layers.flatMap(([term, text]) => [h('dt', {}, term), h('dd', {}, text)]),
+    ),
+    h('h2', {}, 'Keys'),
+    h(
+      'p',
+      {},
+      'On the stage the map is an application region, so single letter keys go to the map ' +
+        'and not to the screen reader. Tab always moves focus out of the map.',
+    ),
+    ...PROFILES.map((p) => keyTable(mode, p.id)),
+    h('h2', {}, 'Commands this mode uses'),
+    h('p', {}, h('code', {}, mode.commands.join(', '))),
+    h('h2', {}, 'Scenario'),
+    h('p', {}, scenario.label + '.'),
+  );
+}

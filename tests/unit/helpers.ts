@@ -14,7 +14,7 @@ import type { Mode, ModeContext } from '../../src/modes/types';
 import { Session } from '../../src/session/session';
 import { SettingsStore, type Settings } from '../../src/session/settings';
 
-export const DATA_DIR = path.resolve(__dirname, '../../public/data');
+export const DATA_DIR = path.resolve(process.cwd(), 'public/data');
 
 export const readFromDisk: ReadJSON = async (relativePath) =>
   JSON.parse(await readFile(path.join(DATA_DIR, relativePath), 'utf8'));

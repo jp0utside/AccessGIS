@@ -1,0 +1,337 @@
+/* Plain, high-contrast styling. No county colors, logos or seals. */
+
+:root {
+  --ink: #1b1b1b;
+  --paper: #ffffff;
+  --soft: #f2f0eb;
+  --line: #6b6b6b;
+  --link: #0b4f9e;
+  --focus: #0b2e6b;
+  --accent: #8c2d04;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  line-height: 1.55;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+a {
+  color: var(--link);
+  text-underline-offset: 0.15em;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px var(--paper);
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  padding: 0.6rem 1rem;
+  background: var(--paper);
+  border: 2px solid var(--focus);
+  z-index: 10;
+}
+.skip-link:focus {
+  left: 0.5rem;
+  top: 0.5rem;
+}
+.skip-inline {
+  position: static;
+  display: inline-block;
+  margin-bottom: 0.5rem;
+  padding: 0.3rem 0.6rem;
+}
+
+.site-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 2rem;
+  align-items: baseline;
+  padding: 0.9rem 1.5rem;
+  background: var(--soft);
+  border-bottom: 1px solid var(--line);
+}
+.site-name {
+  font-weight: 700;
+  font-size: 1.1rem;
+  color: var(--ink);
+  text-decoration: none;
+}
+.site-header ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.site-header a[aria-current='page'] {
+  font-weight: 700;
+  text-decoration-thickness: 3px;
+}
+
+main#main {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 1.5rem;
+}
+main#main:focus {
+  outline: none;
+}
+h1 {
+  font-size: 2rem;
+  line-height: 1.2;
+  margin: 0.5rem 0 1rem;
+}
+h2 {
+  font-size: 1.35rem;
+  margin: 2rem 0 0.5rem;
+}
+h3 {
+  font-size: 1.1rem;
+  margin: 0 0 0.25rem;
+}
+.lead {
+  font-size: 1.15rem;
+}
+
+.mode-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+}
+.mode-list li {
+  border: 1px solid var(--line);
+  border-left: 6px solid var(--focus);
+  padding: 0.9rem 1rem;
+}
+.mode-list p {
+  margin: 0.3rem 0;
+}
+
+.button {
+  display: inline-block;
+  padding: 0.55rem 1rem;
+  background: var(--focus);
+  color: #ffffff;
+  border: 2px solid var(--focus);
+  border-radius: 4px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.button:hover {
+  background: var(--paper);
+  color: var(--focus);
+}
+
+dl.layers {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.4rem 1.25rem;
+}
+dl.layers dt {
+  font-weight: 700;
+}
+dl.layers dd {
+  margin: 0;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 1rem 0 1.5rem;
+}
+caption {
+  text-align: left;
+  font-weight: 700;
+  padding-bottom: 0.4rem;
+}
+th,
+td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--line);
+}
+thead th {
+  background: var(--soft);
+}
+code {
+  font-size: 0.95em;
+  overflow-wrap: anywhere;
+}
+
+.site-footer {
+  border-top: 1px solid var(--line);
+  background: var(--soft);
+  padding: 1rem 1.5rem;
+  margin-top: 3rem;
+  font-size: 0.95rem;
+}
+.site-footer p {
+  margin: 0.25rem 0;
+}
+
+.example-banner {
+  margin: 0;
+  padding: 0.6rem 1.5rem;
+  background: #fff4c2;
+  border-bottom: 3px solid var(--ink);
+}
+
+/* Attribution */
+.attribution {
+  font-size: 0.9rem;
+}
+.attribution p {
+  margin: 0;
+}
+.attribution ul {
+  margin: 0.3rem 0 0;
+}
+.attribution-compact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  align-items: baseline;
+}
+
+/* The announcement caption: the last thing said, for people who are not using speech. */
+.caption {
+  margin: 0;
+  min-height: 1.6em;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+/* Map host: shared by the stage and the embedded map */
+.map-view {
+  position: absolute;
+  inset: 0;
+}
+.map-view arcgis-map {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.stage-map,
+.embed-host {
+  position: relative;
+  background: #e9edf0;
+}
+.stage-map:focus-visible,
+.embed-host:focus-visible {
+  outline: 4px solid var(--focus);
+  outline-offset: -4px;
+  box-shadow: inset 0 0 0 8px var(--paper);
+  z-index: 1;
+}
+
+/* The full-screen test stage */
+.stage {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  background: var(--paper);
+}
+.stage-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  align-items: center;
+  padding: 0.5rem 1rem;
+  background: var(--soft);
+  border-bottom: 1px solid var(--line);
+}
+.stage-bar h1 {
+  font-size: 1.1rem;
+  margin: 0;
+}
+.stage-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.6rem;
+  align-items: center;
+}
+.stage-controls select {
+  font: inherit;
+  padding: 0.25rem 0.4rem;
+  margin-right: 0.6rem;
+  border: 1px solid var(--ink);
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink);
+}
+.stage-controls .check {
+  margin-right: 0.6rem;
+}
+.stage-controls .button {
+  padding: 0.3rem 0.7rem;
+}
+.stage-map {
+  min-height: 0;
+}
+.stage-foot {
+  padding: 0.5rem 1rem 0.6rem;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+}
+.stage-status {
+  margin: 0;
+}
+.screen-off-note {
+  display: none;
+}
+/* Screen off: the map is hidden from sight. Announcements and the caption carry on. */
+.stage.screen-off .stage-map {
+  background: #000000;
+}
+.stage.screen-off .map-view {
+  opacity: 0;
+}
+.stage.screen-off .screen-off-note {
+  display: block;
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  height: 2em;
+  text-align: center;
+  color: #ffffff;
+}
+
+/* The embedded map */
+.embed {
+  margin: 1rem 0 1.5rem;
+}
+.embed-host {
+  height: 22rem;
+  border: 2px solid var(--line);
+}
+.embed[data-active='true'] .embed-host {
+  border: 4px double var(--focus);
+}
+.embed-hint {
+  margin: 0.4rem 0;
+  font-size: 0.95rem;
+}
+.after-map:focus {
+  outline: none;
+}

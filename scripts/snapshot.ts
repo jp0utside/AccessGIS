@@ -142,7 +142,7 @@ async function snapshotLayer(layer: LayerDef, snapshotDate: string): Promise<Lay
     info.fields?.find((f: any) => f.type === 'esriFieldTypeOID')?.name ??
     'OBJECTID';
 
-  let features: GeoJSONFeature[] | null = null;
+  let features: GeoJSONFeature[];
   try {
     features = await fetchGeoJSON(layer, oidField);
     report.exportPath = 'geojson';

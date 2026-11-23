@@ -36,16 +36,14 @@ const DIRECTION_KEYS: { direction: Direction8; inputs: string[]; keyLabel: strin
 
 const BINDINGS: Binding[] = [
   ...DIRECTION_KEYS.flatMap(({ direction, inputs, keyLabel }) =>
-    inputs.map(
-      (input): Binding => ({
-        profile: 'keyboard',
-        input,
-        command: 'focus.neighbor',
-        args: { direction },
-        keyLabel,
-        does: 'Go ' + directionWord(direction),
-      }),
-    ),
+    inputs.map((input): Binding => ({
+      profile: 'keyboard',
+      input,
+      command: 'focus.neighbor',
+      args: { direction },
+      keyLabel,
+      does: 'Go ' + directionWord(direction),
+    })),
   ),
   {
     profile: 'keyboard',

@@ -71,7 +71,9 @@ describe('command registry', () => {
 
   it('refuses unknown or duplicate commands, and unregisters cleanly', async () => {
     const { registry, remove } = await setup();
-    expect(() => registry.register('focus.next', () => ({ kind: 'help', command: 'mode.help' }))).toThrow();
+    expect(() =>
+      registry.register('focus.next', () => ({ kind: 'help', command: 'mode.help' })),
+    ).toThrow();
     expect(() =>
       registry.register('made.up' as never, () => ({ kind: 'help', command: 'mode.help' })),
     ).toThrow();
@@ -191,7 +193,10 @@ describe('core commands', () => {
 
   it('view and session commands', async () => {
     const { registry, session } = await setup();
-    expect(registry.run('view.zoom', { dir: 'in' })).toMatchObject({ kind: 'view', action: 'zoom' });
+    expect(registry.run('view.zoom', { dir: 'in' })).toMatchObject({
+      kind: 'view',
+      action: 'zoom',
+    });
     expect(registry.run('view.setStep', { size: 500 })).toMatchObject({ stepM: 500 });
     expect(session.stepM).toBe(500);
     expect(registry.run('view.pan', { direction: 'N' })).toMatchObject({ stepM: 500 });
@@ -274,8 +279,22 @@ describe('input profiles', () => {
 
   it('findBinding respects profile and context', () => {
     const bindings: Binding[] = [
-      { profile: 'keyboard', input: 'Enter', when: 'cells', command: 'cell.enter', keyLabel: '', does: '' },
-      { profile: 'keyboard', input: 'Enter', when: 'features', command: 'info.describe', keyLabel: '', does: '' },
+      {
+        profile: 'keyboard',
+        input: 'Enter',
+        when: 'cells',
+        command: 'cell.enter',
+        keyLabel: '',
+        does: '',
+      },
+      {
+        profile: 'keyboard',
+        input: 'Enter',
+        when: 'features',
+        command: 'info.describe',
+        keyLabel: '',
+        does: '',
+      },
       { profile: 'switch2', input: 'switch1', command: 'cell.next', keyLabel: '', does: '' },
     ];
     expect(findBinding(bindings, 'keyboard', 'Enter', 'features')!.command).toBe('info.describe');
@@ -287,7 +306,8 @@ describe('input profiles', () => {
     for (const id of MODE_IDS) {
       const mode = createMode(id)!;
       expect(mode.id).toBe(id);
-      for (const b of mode.bindings) expect(mode.commands, id + ' ' + b.command).toContain(b.command);
+      for (const b of mode.bindings)
+        expect(mode.commands, id + ' ' + b.command).toContain(b.command);
       expect(mode.commands).toContain('mode.exit');
       for (const profile of ['keyboard', 'switch2'] as const) {
         expect(mode.bindings.some((b) => b.profile === profile)).toBe(true);
@@ -303,7 +323,9 @@ describe('input profiles', () => {
   });
 
   it('reads stage settings from the URL', () => {
-    expect(settingsFromQuery(new URLSearchParams('input=switch2&verbosity=brief&screen=off'))).toEqual({
+    expect(
+      settingsFromQuery(new URLSearchParams('input=switch2&verbosity=brief&screen=off')),
+    ).toEqual({
       profile: 'switch2',
       verbosity: 'brief',
       screenOff: true,
@@ -330,15 +352,22 @@ describe('phrasing', () => {
     expect(movedText(result, 'standard')).toBe('West, 1.7 miles: Belmont Library, in Belmont.');
     // Visual switch style: the name only.
     expect(movedText(result, 'brief')).toBe('Belmont Library');
-    expect(movedText(result, 'full')).toMatch(/^West, 1.7 miles: Belmont Library, in Belmont, District \d\. Nearest: /);
+    expect(movedText(result, 'full')).toMatch(
+      /^West, 1.7 miles: Belmont Library, in Belmont, District \d\. Nearest: /,
+    );
   });
 
   it('small phrases', () => {
     expect(joinList(['a', 'b', 'c'])).toBe('a, b and c');
     expect(bearingDirection(350)).toBe('N');
     expect(bearingDirection(135)).toBe('SE');
-    expect(blockedText({ kind: 'blocked', command: 'focus.neighbor', reason: 'no-neighbor', direction: 'N' })).toBe(
-      'Nothing to the north.',
-    );
+    expect(
+      blockedText({
+        kind: 'blocked',
+        command: 'focus.neighbor',
+        reason: 'no-neighbor',
+        direction: 'N',
+      }),
+    ).toBe('Nothing to the north.');
   });
 });

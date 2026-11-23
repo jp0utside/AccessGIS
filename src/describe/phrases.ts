@@ -147,7 +147,15 @@ export function cellText(cell: CellFacts, noun: Noun, verbosity: Verbosity): str
   const where = cell.places.length ? joinList(cell.places) : 'no named place';
   if (verbosity === 'brief') return 'Cell ' + cell.index + ': ' + where;
   return (
-    'Cell ' + cell.index + ' of ' + cell.total + ': ' + where + '. ' + countNoun(cell.count, noun) + '.'
+    'Cell ' +
+    cell.index +
+    ' of ' +
+    cell.total +
+    ': ' +
+    where +
+    '. ' +
+    countNoun(cell.count, noun) +
+    '.'
   );
 }
 
