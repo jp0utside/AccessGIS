@@ -1,6 +1,6 @@
 # Data
 
-All layers below are public items on the County of San Mateo ArcGIS portal (smcmaps.maps.arcgis.com), owned by the county's main GIS account and updated in November 2026. They were readable without a sign-in in a survey on 2026-11-23. GeoJSON export has not been tested yet; verifying it is the first task.
+All layers below are public items on the County of San Mateo ArcGIS portal (smcmaps.maps.arcgis.com), owned by the county's main GIS account and updated in November 2026. They were readable without a sign-in in a survey on 2026-11-23. GeoJSON export was verified on 2026-11-23 with `scripts/snapshot.ts`: all six starter layers export as GeoJSON (no Esri JSON fallback needed), and every count matches both the service's own count and the table below.
 
 ## Starter scenario layers
 
@@ -19,6 +19,14 @@ All layers below are public items on the County of San Mateo ArcGIS portal (smcm
 2. Check the feature count against the service's count (`<url>/query?where=1=1&returnCountOnly=true&f=json`) and against the table above.
 3. Write `public/data/<layer-id>/features.geojson` and `public/data/<layer-id>/meta.json` (name, source URL, snapshot date, feature count, field list).
 4. If GeoJSON export fails for a layer, fall back to `f=json` and convert Esri JSON to GeoJSON in the script. Record which path each layer used in `meta.json`.
+
+Run it with `npm run snapshot` (all layers) or `npx tsx scripts/snapshot.ts <layer-id>`. The script exits with an error if a layer fails both export paths or its count is off by more than 3 features. Then run `npm run decorate` to rebuild the decoration files (see `docs/DESIGN.md` section 4). `npm run data` does both.
+
+Notes from the first snapshot:
+
+- Caltrain Railway Stations has no name field, and 20 of its 33 stations lie outside the county (the line runs to Gilroy).
+- City Boundaries SMC names are upper case with stray trailing spaces. Labels are tidied in `src/data/catalog.ts`; the snapshot keeps the source values.
+- The services add `Shape__Area` and `Shape__Length` fields to polygon layers. They are in web mercator units and are not used.
 
 ## Later layers
 
