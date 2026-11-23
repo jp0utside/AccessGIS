@@ -1,0 +1,43 @@
+{
+  "name": "accessible-map-navigation-lab",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "An exploration lab for alternative ways to navigate web maps.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "snapshot": "tsx scripts/snapshot.ts",
+    "decorate": "tsx scripts/decorate.ts",
+    "data": "npm run snapshot && npm run decorate"
+  },
+  "dependencies": {
+    "@arcgis/core": "^5.2.8",
+    "@arcgis/map-components": "^5.2.8"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.0",
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.1",
+    "@turf/turf": "^7.4.0",
+    "@types/geojson": "^7946.0.16",
+    "@types/node": "^26.6.6",
+    "eslint": "^10.15.0",
+    "globals": "^17.14.0",
+    "jsdom": "^29.1.1",
+    "prettier": "^3.10.1",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.1"
+  }
+}

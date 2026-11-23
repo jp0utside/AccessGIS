@@ -1,0 +1,47 @@
+{
+  "id": "libraries",
+  "name": "Libraries",
+  "sourceUrl": "https://services.arcgis.com/yq3FgOI44hYHAFVZ/arcgis/rest/services/Libraries/FeatureServer/0",
+  "attribution": "County of San Mateo",
+  "snapshotDate": "2026-11-23",
+  "exportPath": "geojson",
+  "geometry": "point",
+  "geometryTypes": [
+    "Point"
+  ],
+  "featureCount": 34,
+  "serviceCount": 34,
+  "objectIdField": "OBJECTID",
+  "fields": [
+    {
+      "name": "OBJECTID",
+      "type": "esriFieldTypeOID",
+      "alias": "OBJECTID"
+    },
+    {
+      "name": "Name",
+      "type": "esriFieldTypeString",
+      "alias": "Name"
+    },
+    {
+      "name": "Address",
+      "type": "esriFieldTypeString",
+      "alias": "Address"
+    },
+    {
+      "name": "Zip",
+      "type": "esriFieldTypeString",
+      "alias": "Zip Code"
+    },
+    {
+      "name": "City",
+      "type": "esriFieldTypeString",
+      "alias": "City"
+    },
+    {
+      "name": "Website",
+      "type": "esriFieldTypeString",
+      "alias": "Website"
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "id": "zip-points",
+  "name": "Zip Code Points",
+  "sourceUrl": "https://services.arcgis.com/yq3FgOI44hYHAFVZ/arcgis/rest/services/Zip_Code_Points/FeatureServer/0",
+  "attribution": "County of San Mateo",
+  "snapshotDate": "2026-11-23",
+  "exportPath": "geojson",
+  "geometry": "point",
+  "geometryTypes": [
+    "Point"
+  ],
+  "featureCount": 38,
+  "serviceCount": 38,
+  "objectIdField": "OBJECTID",
+  "fields": [
+    {
+      "name": "OBJECTID",
+      "type": "esriFieldTypeOID",
+      "alias": "OBJECTID"
+    },
+    {
+      "name": "ZIP_CODE",
+      "type": "esriFieldTypeString",
+      "alias": "Zip Code"
+    },
+    {
+      "name": "PO_NAME",
+      "type": "esriFieldTypeString",
+      "alias": "PO Name"
+    },
+    {
+      "name": "ZIP_TYPE",
+      "type": "esriFieldTypeString",
+      "alias": "Zip Type"
+    },
+    {
+      "name": "POPULATION",
+      "type": "esriFieldTypeInteger",
+      "alias": "Pop 2018"
+    },
+    {
+      "name": "POP_SQMI",
+      "type": "esriFieldTypeDouble",
+      "alias": "Pop / Sq Mi"
+    },
+    {
+      "name": "SQMI",
+      "type": "esriFieldTypeDouble",
+      "alias": "Sq Mi"
+    }
+  ]
+}

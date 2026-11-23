@@ -1,0 +1,22 @@
+{
+  "id": "caltrain-stations",
+  "name": "Caltrain Railway Stations",
+  "sourceUrl": "https://services.arcgis.com/yq3FgOI44hYHAFVZ/arcgis/rest/services/Caltrain_Railway_Stations/FeatureServer/0",
+  "attribution": "County of San Mateo",
+  "snapshotDate": "2026-11-23",
+  "exportPath": "geojson",
+  "geometry": "point",
+  "geometryTypes": [
+    "Point"
+  ],
+  "featureCount": 33,
+  "serviceCount": 33,
+  "objectIdField": "OBJECTID",
+  "fields": [
+    {
+      "name": "OBJECTID",
+      "type": "esriFieldTypeOID",
+      "alias": "OBJECTID"
+    }
+  ]
+}

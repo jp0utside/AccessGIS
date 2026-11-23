@@ -1,0 +1,47 @@
+{
+  "id": "supervisor-districts",
+  "name": "Supervisor Districts",
+  "sourceUrl": "https://services.arcgis.com/yq3FgOI44hYHAFVZ/arcgis/rest/services/Supervisor_Districts/FeatureServer/0",
+  "attribution": "County of San Mateo",
+  "snapshotDate": "2026-11-23",
+  "exportPath": "geojson",
+  "geometry": "polygon",
+  "geometryTypes": [
+    "Polygon"
+  ],
+  "featureCount": 5,
+  "serviceCount": 5,
+  "objectIdField": "OBJECTID",
+  "fields": [
+    {
+      "name": "District",
+      "type": "esriFieldTypeString",
+      "alias": "District"
+    },
+    {
+      "name": "Supervisor",
+      "type": "esriFieldTypeString",
+      "alias": "Supervisor Name"
+    },
+    {
+      "name": "LandArea",
+      "type": "esriFieldTypeDouble",
+      "alias": "Square Miles"
+    },
+    {
+      "name": "OBJECTID",
+      "type": "esriFieldTypeOID",
+      "alias": "OBJECTID"
+    },
+    {
+      "name": "Shape__Area",
+      "type": "esriFieldTypeDouble",
+      "alias": "Shape__Area"
+    },
+    {
+      "name": "Shape__Length",
+      "type": "esriFieldTypeDouble",
+      "alias": "Shape__Length"
+    }
+  ]
+}

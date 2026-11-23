@@ -1,0 +1,196 @@
+// The layer catalog and scenarios. Shared by the build scripts and the app.
+// Source of the list: docs/DATA.md. Naming rules here only phrase attribute values.
+
+import type { FeatureId, LayerGeometry } from './types';
+
+type Props = Record<string, unknown>;
+
+export interface FieldSpec {
+  field: string;
+  /** Spoken before the value. Empty string: say the value alone. */
+  label: string;
+}
+
+export interface LayerDef {
+  id: string;
+  name: string;
+  noun: { one: string; many: string };
+  geometry: LayerGeometry;
+  /** Feature count recorded in docs/DATA.md. */
+  expectedCount: number;
+  url: string;
+  /** Grid cell size for order.json. */
+  cellSizeM: number;
+  /** False when features have no name of their own (they are then never a "nearest named" place). */
+  named: boolean;
+  /** What this layer contributes to context.json for features of other layers. */
+  zoneRole?: 'city' | 'district';
+  salience: 'population' | 'area' | 'distance-from-center';
+  label(props: Props, id: FeatureId): string;
+  /** Attribute facts added at the `standard` and `full` description levels. */
+  describe: { standard: FieldSpec[]; full: FieldSpec[] };
+}
+
+const BASE = 'https://services.arcgis.com/yq3FgOI44hYHAFVZ/arcgis/rest/services';
+
+const text = (v: unknown): string => (v === null || v === undefined ? '' : String(v).trim());
+
+/** "SAN BRUNO MTN PARK " -> "San Bruno Mtn Park". */
+export function titleCase(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/(^|[\s/(-])([a-z])/g, (_m, lead: string, ch: string) => lead + ch.toUpperCase());
+}
+
+export const LAYERS: LayerDef[] = [
+  {
+    id: 'zip-areas',
+    name: 'Zip Code Areas',
+    noun: { one: 'zip code area', many: 'zip code areas' },
+    geometry: 'polygon',
+    expectedCount: 33,
+    url: `${BASE}/Zip_Code_Areas/FeatureServer/0`,
+    cellSizeM: 12000,
+    named: true,
+    salience: 'population',
+    label: (p) => `Zip ${text(p.ZIP_CODE)}, ${text(p.PO_NAME)}`,
+    describe: {
+      standard: [{ field: 'POPULATION', label: 'Population' }],
+      full: [
+        { field: 'POPULATION', label: 'Population' },
+        { field: 'SQMI', label: 'Square miles' },
+        { field: 'POP_SQMI', label: 'People per square mile' },
+      ],
+    },
+  },
+  {
+    id: 'zip-points',
+    name: 'Zip Code Points',
+    noun: { one: 'zip code point', many: 'zip code points' },
+    geometry: 'point',
+    expectedCount: 38,
+    url: `${BASE}/Zip_Code_Points/FeatureServer/0`,
+    cellSizeM: 10000,
+    named: true,
+    salience: 'distance-from-center',
+    label: (p) => `Zip ${text(p.ZIP_CODE)}, ${text(p.PO_NAME)}`,
+    describe: {
+      standard: [{ field: 'ZIP_TYPE', label: '' }],
+      full: [
+        { field: 'ZIP_TYPE', label: '' },
+        { field: 'POPULATION', label: 'Population' },
+        { field: 'SQMI', label: 'Square miles' },
+      ],
+    },
+  },
+  {
+    id: 'caltrain-stations',
+    name: 'Caltrain Railway Stations',
+    noun: { one: 'Caltrain station', many: 'Caltrain stations' },
+    geometry: 'point',
+    expectedCount: 33,
+    url: `${BASE}/Caltrain_Railway_Stations/FeatureServer/0`,
+    cellSizeM: 15000,
+    // The service has no name field: only an object id.
+    named: false,
+    salience: 'distance-from-center',
+    label: (_p, id) => `Caltrain station ${id}`,
+    describe: { standard: [], full: [] },
+  },
+  {
+    id: 'libraries',
+    name: 'Libraries',
+    noun: { one: 'library', many: 'libraries' },
+    geometry: 'point',
+    expectedCount: 34,
+    url: `${BASE}/Libraries/FeatureServer/0`,
+    cellSizeM: 8000,
+    named: true,
+    salience: 'distance-from-center',
+    label: (p) => text(p.Name),
+    describe: {
+      standard: [
+        { field: 'Address', label: '' },
+        { field: 'City', label: '' },
+      ],
+      full: [
+        { field: 'Address', label: '' },
+        { field: 'City', label: '' },
+        { field: 'Zip', label: 'Zip' },
+        { field: 'Website', label: 'Website' },
+      ],
+    },
+  },
+  {
+    id: 'supervisor-districts',
+    name: 'Supervisor Districts',
+    noun: { one: 'supervisor district', many: 'supervisor districts' },
+    geometry: 'polygon',
+    expectedCount: 5,
+    url: `${BASE}/Supervisor_Districts/FeatureServer/0`,
+    cellSizeM: 30000,
+    named: true,
+    zoneRole: 'district',
+    salience: 'area',
+    label: (p) => `District ${text(p.District)}`,
+    describe: {
+      standard: [{ field: 'Supervisor', label: 'Supervisor' }],
+      full: [
+        { field: 'Supervisor', label: 'Supervisor' },
+        { field: 'LandArea', label: 'Land area in square miles' },
+      ],
+    },
+  },
+  {
+    id: 'cities',
+    name: 'City Boundaries SMC',
+    noun: { one: 'city or community', many: 'cities and communities' },
+    geometry: 'polygon',
+    expectedCount: 55,
+    url: `${BASE}/City_Boundaries_SMC/FeatureServer/0`,
+    cellSizeM: 10000,
+    named: true,
+    zoneRole: 'city',
+    salience: 'area',
+    label: (p) => {
+      const name = titleCase(text(p.COMMONNAME));
+      if (Number(p.UNINCORPORATED) !== 1 || /unincorporated/i.test(name)) return name;
+      return `${name} (unincorporated)`;
+    },
+    describe: { standard: [], full: [{ field: 'ABBREVIATION', label: 'Abbreviation' }] },
+  },
+];
+
+export function layerDef(id: string): LayerDef {
+  const def = LAYERS.find((l) => l.id === id);
+  if (!def) throw new Error(`Unknown layer: ${id}`);
+  return def;
+}
+
+export interface ScenarioDef {
+  id: string;
+  label: string;
+  layerIds: string[];
+  defaultFocusLayer: string;
+}
+
+export const SCENARIOS: ScenarioDef[] = [
+  {
+    id: 'starter',
+    label: 'Starter: libraries, stations, zip codes, cities and districts',
+    layerIds: [
+      'libraries',
+      'caltrain-stations',
+      'zip-points',
+      'zip-areas',
+      'cities',
+      'supervisor-districts',
+    ],
+    defaultFocusLayer: 'libraries',
+  },
+];
+
+export function scenarioDef(id: string | null | undefined): ScenarioDef {
+  return SCENARIOS.find((s) => s.id === id) ?? SCENARIOS[0]!;
+}
