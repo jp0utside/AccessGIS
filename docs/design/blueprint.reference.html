@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Option B: Blueprint sketch</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&amp;family=Lexend:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#13213C}a:hover{color:#2B4FB3}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="min-height: 820px; box-sizing: border-box; background-color: #FFFFFF; background-image: radial-gradient(#C9D3E6 1px, transparent 1px); background-size: 20px 20px; color: #13213C; font-family: 'Lexend', system-ui, sans-serif; font-size: 16px; line-height: 1.5; padding: 28px 40px 32px; display: flex; flex-direction: column">
+  <header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px">
+    <div style="padding-bottom: 12px">
+      <div style="font-family: 'Space Grotesk', sans-serif; font-size: 30px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1">Map Navigation <span style="background: linear-gradient(transparent 55%, {{marker}} 55%)">Lab</span></div>
+      <div style="font-size: 14px; color: #44506A">Sketches for getting around a map without a mouse</div>
+    </div>
+    <nav aria-label="Sections" style="display: flex; gap: 8px; flex-wrap: wrap">
+      <a href="#" style="text-decoration: none; padding: 10px 18px; border: 1.5px dashed #13213C; border-bottom: none; border-radius: 14px 14px 0 0; background: #FFFFFF; font-family: 'Space Grotesk', sans-serif; font-weight: 700">Overview</a>
+      <a href="#" aria-current="page" style="text-decoration: none; padding: 10px 18px 13px; border: 2px solid #13213C; border-bottom: none; border-radius: 14px 14px 0 0; background: {{tint}}; font-family: 'Space Grotesk', sans-serif; font-weight: 700; margin-bottom: -2px; position: relative">Modes</a>
+      <a href="#" style="text-decoration: none; padding: 10px 18px; border: 1.5px dashed #13213C; border-bottom: none; border-radius: 14px 14px 0 0; background: #FFFFFF; font-family: 'Space Grotesk', sans-serif; font-weight: 700">Data</a>
+      <a href="#" style="text-decoration: none; padding: 10px 18px; border: 1.5px dashed #13213C; border-bottom: none; border-radius: 14px 14px 0 0; background: #FFFFFF; font-family: 'Space Grotesk', sans-serif; font-weight: 700">Results</a>
+    </nav>
+  </header>
+
+  <div style="border: 2px solid #13213C; border-radius: 18px 0 18px 18px; background: {{tint}}; padding: 20px; display: flex; flex-direction: column; gap: 18px; flex: 1">
+    <div style="display: flex; flex-wrap: wrap; gap: 18px; align-items: center; border-bottom: 1.5px dashed #13213C; padding-bottom: 14px">
+      <span style="font-family: 'Space Grotesk', sans-serif; font-size: 13px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase">Mode</span>
+      <div role="group" aria-label="Mode" style="display: inline-flex; border: 2px solid #13213C; border-radius: 8px; padding: 4px; gap: 4px; background: #FFFFFF">
+        <button type="button" style="min-height: 52px; padding: 0 24px; border: 2px solid transparent; border-radius: 5px; background: #FFFFFF; font-family: 'Space Grotesk', sans-serif; font-size: 17px; font-weight: 700">Reading order</button>
+        <button type="button" aria-pressed="true" style="min-height: 52px; padding: 0 24px; border: 2px solid #13213C; border-radius: 5px; background: {{tint}}; font-family: 'Space Grotesk', sans-serif; font-size: 17px; font-weight: 700; display: inline-flex; gap: 8px; align-items: center"><svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 9.5 L7.5 14 L15 4.5" fill="none" stroke="#13213C" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Arrow picker</button>
+        <button type="button" style="min-height: 52px; padding: 0 24px; border: 2px solid transparent; border-radius: 5px; background: #FFFFFF; font-family: 'Space Grotesk', sans-serif; font-size: 17px; font-weight: 700">Focus region</button>
+      </div>
+      <span style="flex: 1"></span>
+      <span style="font-size: 14px">Scenario <span style="font-weight: 600; border: 1.5px solid #13213C; border-radius: 999px; padding: 2px 10px; background: #FFFFFF">Starter</span></span>
+    </div>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 20px; flex: 1">
+      <section aria-label="Map stage" style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+        <div style="border: 2px solid #13213C; border-radius: 14px; background: #FFFFFF; height: 440px; overflow: hidden; position: relative">
+          <svg viewBox="0 0 720 440" width="100%" height="100%" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Map sketch: zip code areas with library points; arrows lead from the focused library to four neighbors">
+            <g fill="none" stroke="#13213C" stroke-width="1.25" stroke-dasharray="6 5" stroke-linejoin="round" stroke-linecap="round">
+              <path d="M40 50 L250 30 L300 150 L210 220 L60 190 Z"/>
+              <path d="M250 30 L470 60 L450 180 L300 150 Z"/>
+              <path d="M470 60 L680 80 L660 230 L450 180 Z"/>
+              <path d="M60 190 L210 220 L230 390 L50 410 Z"/>
+              <path d="M210 220 L300 150 L450 180 L430 370 L230 390 Z"/>
+              <path d="M450 180 L660 230 L650 420 L430 370 Z"/>
+            </g>
+            <g stroke="#13213C" stroke-width="2" fill="none">
+              <line x1="340" y1="260" x2="190" y2="118"/>
+              <line x1="340" y1="260" x2="560" y2="310"/>
+              <line x1="340" y1="260" x2="150" y2="320"/>
+            </g>
+            <line x1="340" y1="260" x2="520" y2="130" stroke="#13213C" stroke-width="5" stroke-linecap="round"/>
+            <polygon points="520,130 498,136 510,152" fill="#13213C"/>
+            <rect x="452" y="94" width="150" height="28" rx="6" fill="#FFDD00" stroke="#0B0C0C" stroke-width="2"/>
+            <text x="527" y="114" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-weight="700" font-size="14" fill="#13213C">Belmont Library</text>
+            <g fill="#FFFFFF" stroke="#13213C" stroke-width="2">
+              <rect x="181" y="109" width="18" height="18" rx="4" transform="rotate(45 190 118)"/>
+              <circle cx="520" cy="130" r="9"/>
+            </g>
+            <circle cx="520" cy="130" r="20" fill="none" stroke="#FFDD00" stroke-width="7"/>
+            <circle cx="520" cy="130" r="15" fill="none" stroke="#0B0C0C" stroke-width="3.5"/>
+            <g fill="#FFFFFF" stroke="#13213C" stroke-width="2">
+              <rect x="551" y="301" width="18" height="18" rx="4" transform="rotate(45 560 310)"/>
+              <rect x="141" y="311" width="18" height="18" rx="4" transform="rotate(45 150 320)"/>
+            </g>
+            <circle cx="340" cy="260" r="10" fill="#13213C"/>
+            <circle cx="340" cy="260" r="20" fill="none" stroke="#13213C" stroke-width="2" stroke-dasharray="4 4"/>
+          </svg>
+        </div>
+        <div role="status" style="border: 2px solid #13213C; border-radius: 14px; background: #FFFFFF; padding: 12px 16px; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap">
+          <span style="font-family: 'Space Grotesk', sans-serif; font-size: 13px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase">Said</span>
+          <span style="font-family: 'Space Grotesk', sans-serif; font-size: 21px; font-weight: 700">Northeast, 0.4 miles: Belmont Library, in Belmont.</span>
+        </div>
+      </section>
+
+      <aside aria-label="Command menu" style="flex: 1 1 300px; display: flex; flex-direction: column; gap: 14px">
+        <div style="border: 2px solid #13213C; border-radius: 14px; background: #FFFFFF; padding: 14px 14px 10px">
+          <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px">
+            <span style="font-family: 'Space Grotesk', sans-serif; font-size: 18px; font-weight: 700">Command menu</span>
+            <span style="font-size: 13px; color: #44506A">long press</span>
+          </div>
+          <div style="font-size: 12px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: #44506A; margin: 6px 0 4px">Pinned</div>
+          <ol style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px">
+            <li><button type="button" style="width: 100%; min-height: 44px; text-align: left; padding: 8px 12px; border: 2px solid #0B0C0C; border-radius: 10px; background: #FFDD00; color: #0B0C0C; font-weight: 700; box-shadow: inset 0 -5px 0 #0B0C0C; display: flex; justify-content: space-between"><span>Describe</span><span>1</span></button></li>
+            <li><button type="button" style="width: 100%; min-height: 44px; text-align: left; padding: 8px 12px; border: 1.5px dashed #13213C; border-radius: 10px; background: #FFFFFF; font-weight: 600; display: flex; justify-content: space-between"><span>Where am I</span><span>2</span></button></li>
+            <li><button type="button" style="width: 100%; min-height: 44px; text-align: left; padding: 8px 12px; border: 1.5px dashed #13213C; border-radius: 10px; background: #FFFFFF; font-weight: 600; display: flex; justify-content: space-between"><span>Nearby libraries</span><span>3</span></button></li>
+          </ol>
+          <div style="font-size: 12px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: #44506A; margin: 14px 0 4px">All</div>
+          <ul style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column">
+            <li><button type="button" style="width: 100%; min-height: 44px; text-align: left; padding: 8px 12px; border: none; border-bottom: 1px solid #C9D3E6; background: #FFFFFF">Inside which zones</button></li>
+            <li><button type="button" style="width: 100%; min-height: 44px; text-align: left; padding: 8px 12px; border: none; border-bottom: 1px solid #C9D3E6; background: #FFFFFF">Change layer</button></li>
+            <li><button type="button" style="width: 100%; min-height: 44px; text-align: left; padding: 8px 12px; border: none; border-bottom: 1px solid #C9D3E6; background: #FFFFFF">Settings</button></li>
+            <li><button type="button" style="width: 100%; min-height: 44px; text-align: left; padding: 8px 12px; border: none; background: #FFFFFF">Leave the stage</button></li>
+          </ul>
+        </div>
+        <dl style="margin: 0; border: 1.5px dashed #13213C; border-radius: 14px; background: #FFFFFF; padding: 10px 14px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; font-size: 15px">
+          <dt style="color: #44506A">Input</dt><dd style="margin: 0; font-weight: 600">2 switches</dd>
+          <dt style="color: #44506A">Speech</dt><dd style="margin: 0; font-weight: 600">Standard</dd>
+          <dt style="color: #44506A">Profile</dt><dd style="margin: 0; font-weight: 600">Commute</dd>
+        </dl>
+      </aside>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"tint":{"editor":"color","default":"#EAF1FF","options":["#EAF1FF","#E9F7EF","#FFF4DC","#F3ECFF"]},"marker":{"editor":"color","default":"#9EE6CF","options":["#9EE6CF","#FFB3C7","#B9C8FF","#FFC999"]},"$preview":{"width":1280,"height":820}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { tint: this.props.tint ?? '#EAF1FF', marker: this.props.marker ?? '#9EE6CF' };
+  }
+}
+</script>
+</body>
+</html>
