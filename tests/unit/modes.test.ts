@@ -130,6 +130,31 @@ describe('reading-order', () => {
     expect(session.focusId).toBeNull();
   });
 
+  it('the details panel shows the cell, then the place, in text', async () => {
+    h = await makeHarness();
+    h.manager.enter(createReadingOrderMode());
+    expect(h.panel.content).toEqual({
+      kicker: 'Cell 1 of 10',
+      title: 'Daly City and Brisbane',
+      rows: [{ label: 'Libraries', value: '4' }],
+    });
+    h.ctx.registry.run('cell.enter');
+    expect(h.panel.content).toMatchObject({
+      kicker: 'Library 1 of 34',
+      title: 'Westlake Branch Library',
+    });
+    expect(h.panel.content!.rows.map((r) => r.value)).toEqual([
+      'Daly City',
+      'District 5',
+      '275 Southgate Avenue',
+      'Daly City',
+    ]);
+    h.ctx.registry.run('focus.next');
+    expect(h.panel.content).toMatchObject({ kicker: 'Library 2 of 34' });
+    h.ctx.registry.run('cell.exit');
+    expect(h.panel.content).toMatchObject({ kicker: 'Cell 1 of 10' });
+  });
+
   it('names-only style still says the row drop and the end of the layer', async () => {
     h = await makeHarness({ verbosity: 'brief' });
     h.manager.enter(createReadingOrderMode());

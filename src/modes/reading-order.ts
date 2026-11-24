@@ -4,11 +4,20 @@
 // Feature steps do not stop at the end of a cell: they carry on into the next cell.
 
 import { layerDef } from '../data/catalog';
-import type { CellFacts, CommandHandler, CommandId, CommandResult } from '../commands/types';
+import { describeFacts } from '../commands/core';
+import type {
+  CellFacts,
+  CommandHandler,
+  CommandId,
+  CommandResult,
+  FeatureFacts,
+} from '../commands/types';
 import type { CellEntry, FeatureId, LonLat } from '../data/types';
 import {
+  capitalize,
   cellMoveText,
   cellText,
+  joinList,
   movedText,
   readingStepText,
   type StepTransition,
@@ -23,6 +32,7 @@ import {
   menuBindings,
   renderCore,
   scanBindings,
+  showFeature,
   startMode,
 } from './base';
 import type { Mode, ModeContext } from './types';
@@ -184,6 +194,25 @@ export function createReadingOrderMode(): Mode {
     },
   };
 
+  /** The details panel says in text what the map marks: the cell, or the place inside it. */
+  const panelCell = (cell: CellFacts): void => {
+    const noun = layerDef(ctx!.session.layerId).noun;
+    ctx!.panel.show({
+      kicker: 'Cell ' + cell.index + ' of ' + cell.total,
+      title: cell.places.length ? joinList(cell.places) : 'No named place',
+      rows: [{ label: capitalize(noun.many), value: String(cell.count) }],
+    });
+  };
+  const panelPlace = (feature: FeatureFacts): void => {
+    const order = seq().order;
+    showFeature(
+      ctx!,
+      feature,
+      capitalize(feature.noun) + ' ' + (order.indexOf(feature.id) + 1) + ' of ' + order.length,
+      describeFacts(ctx!.session, feature.id, 'standard'),
+    );
+  };
+
   /** Outline a cell and bring it into view, following the focus from where the view was. */
   const showCell = (cell: CellFacts, target: LonLat = cell.center): void => {
     const surface = ctx!.surface;
@@ -221,10 +250,12 @@ export function createReadingOrderMode(): Mode {
       case 'cellExited':
         surface.highlight(null);
         showCell(result.cell);
+        panelCell(result.cell);
         break;
       case 'cellEntered':
         showCell(result.cell, result.first.point);
         surface.highlight(result.first);
+        panelPlace(result.first);
         break;
       case 'moved': {
         // Any move to a feature is feature browsing, and the view follows it into its cell.
@@ -239,6 +270,7 @@ export function createReadingOrderMode(): Mode {
         } else {
           shownAt = result.to.point;
         }
+        panelPlace(result.to);
         break;
       }
       case 'layerChanged':
@@ -248,7 +280,10 @@ export function createReadingOrderMode(): Mode {
         sync();
         toCells();
         renderCore(result, ctx!);
-        if (seq().cells.length) showCell(cellFacts());
+        if (seq().cells.length) {
+          showCell(cellFacts());
+          panelCell(cellFacts());
+        }
         break;
       default:
         renderCore(result, ctx!);
@@ -369,6 +404,7 @@ export function createReadingOrderMode(): Mode {
       }
       const cell = cellFacts();
       showCell(cell);
+      panelCell(cell);
       const { verbosity, order } = c.settings.get();
       c.announcer.announce(
         verbosity === 'brief'

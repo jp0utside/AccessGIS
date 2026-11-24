@@ -32,22 +32,28 @@ A command says what happens. A mode chooses which commands it exposes, their bin
 | View | `view.setStep(size)` | Distance used by pan and stepped moves |
 | Data | `layer.select(id)`, `layer.next`, `filter.set`, `filter.clear` | Change which data the focus moves through |
 | Session | `mode.help`, `mode.settings`, `mode.exit` | Help, settings, leave the stage |
+| Menu | `menu.open(page)`, `menu.close`, `menu.next`, `menu.prev`, `menu.select(itemId)`, `menu.pin(itemId)` | Open and work the command menu (section 2.1) |
+| Scan | `scan.toggle`, `scan.speed(delta)` | Pause or resume one-switch auto-scan; make it faster or slower |
 
-### Extensions for the first three modes
+### Extensions for the three modes
 
 | Mode | Extension commands |
 | --- | --- |
-| `segmentation` | `cell.next`, `cell.prev`, `cell.enter`, `cell.exit` |
-| `direction` | `neighbor.cycle`, `neighbor.go` |
+| `reading-order` | `cell.next`, `cell.prev`, `cell.enter`, `cell.exit` |
+| `arrow-picker` | `arrow.next`, `arrow.prev`, `arrow.go` |
 | `focus-region` | `region.move(direction)`, `region.resize(delta)`, `region.open`, `region.scan`, `region.act` |
 
-`region.scan` and `region.act` were added in Milestone 1 so the baseline can be used with two switches: `region.scan` steps through a short list of actions (move north, east, south, west, bigger, smaller, list, next result) and `region.act` does the one just heard.
+`region.scan` and `region.act` let the baseline be used with switches: `region.scan` steps through a short list of actions (move north, east, south, west, bigger, smaller, list, next result, command menu) and `region.act` does the one just heard.
 
-### Command status after Milestone 1
+Milestone 2 removed `neighbor.cycle` and `neighbor.go` together with the `direction` mode they belonged to. `focus.neighbor(direction)` stays in the core set and keeps its handler, but no mode binds it now.
 
-Built: `focus.next`, `focus.prev`, `focus.neighbor`, `focus.jumpTo`, `focus.back`, `info.describe`, `info.whereAmI`, `info.overview`, `view.zoom`, `view.pan`, `view.fitFocus`, `view.setStep`, `layer.select`, `layer.next`, `mode.help`, `mode.exit`, and all extension commands above.
+### Command status after Milestone 2
 
-In the vocabulary but not built yet (they return `blocked` with reason `not-available`): `focus.parent`, `focus.child`, `info.around`, `info.containedBy`, `filter.set`, `filter.clear`, `mode.settings`.
+Built: every core command except the four below, and all extension commands above. New in Milestone 2: `info.around`, `info.containedBy`, `mode.settings`, the `menu.*` commands and the `scan.*` commands.
+
+In the vocabulary but not built yet (they return `blocked` with reason `not-available`): `focus.parent`, `focus.child`, `filter.set`, `filter.clear`.
+
+Some core commands need a running mode (its scan timer or its command menu), so `src/modes/base.ts` registers them when a mode starts and removes them when it stops: `scan.toggle`, `scan.speed`, `mode.settings` and the `menu.*` commands. Outside a mode they are `blocked`, like any command with no handler.
 
 ### Command results
 
@@ -61,11 +67,25 @@ How this is built (`src/commands/`):
 - Commands are synchronous. A result that arrives later (the focus region's live query) is logged with `registry.emit()` and marked `deferred`. The command itself returns `{ kind: 'pending' }` at once.
 - `registry.call()` lets one command run another's handler without a second log entry. Only `region.act` uses it, so one switch press is one logged input.
 - Commands change the session and return facts. They do not announce or draw. The mode turns results into announcements (`announce`) and map feedback (`render`).
-- `focus.next` and `focus.prev` wrap around and say so in the result. They move through the session's scope when one is set (a cell's features, a region's results), otherwise through the whole layer in Hilbert order.
+- `focus.next` and `focus.prev` wrap around and say so in the result. They move through the session's scope when one is set (a region's results), otherwise through the whole layer in the order chosen in the settings (reading order by default). The result carries the distance and bearing of the step, read from `order.json`.
+- The input source of a log entry can also say `pattern` (`long-hold` or `multi-press`) with the number of `presses`, or `auto: true` for a step of the auto-scan timer. `inputCount()` leaves auto steps out. Presses that the input timing settings dropped run no command; they are kept in a second list (`registry.ignored`), and `pressCount()` is inputs plus dropped presses.
+- `registry.call()` is also how the command menu and the switch "menu stops" run a command: `menu.select` on "Describe" logs one entry whose result is the `described` result.
+
+### 2.1 The command menu
+
+One list of commands that every input profile can reach (`src/menu/menu.ts`). It replaces the "Inspect menu" proposed after Milestone 1.
+
+- **Items, in a fixed order:** any items the mode adds (reading order adds "Back to the cells" while on a place), then Describe (`info.describe`, full), Where am I (`info.whereAmI`), What is around (a page of layers, then `info.around(layer)`), Inside which zones (`info.containedBy`), Change layer (a page of layers, then `layer.select`), Settings (a page), Profiles (a page, section 11), Help (`mode.help`), Close the menu, Leave (`mode.exit`).
+- **The menu never reorders itself.** A user can pin commands to the top; pinned commands come first in the order they were pinned and get the numbers 1 to 9. Pins are a setting (`pinned`), so they are in profiles and in the URL.
+- **State only.** The controller holds which page is open and where the cursor is. The `menu.*` commands change it and return a `menu` result that carries the whole menu (`MenuFacts`), so announcements and views need nothing else. The stage and the embedded map draw a card from those facts; every row is a real button, and a click runs `menu.select(itemId)` with the input `pointer`.
+- **Pages:** main, What is around, Change layer, Settings, Press timing, Pinned commands, Profiles, Delete a profile. Every page but the main one starts with Back. On a settings row, Select moves the setting to its next value and says it; the menu stays open. This is the settings screen, and because it is the menu it works with one switch.
+- **How each profile gets in:** keyboard: M (and S for the settings page). Switch profiles have no spare input, so each mode gives them a stop: reading order opens the menu with Select on a place, the arrow picker has one more stop after the last arrow, and the focus region has "Command menu" as its last action. Any profile can also map a press pattern to it (section 11).
+- **While the menu is open** only the menu bindings act (binding context `menu`), in every mode: next and previous item, select, close, pin, and digits for pinned items. The auto-scan steps through the items. Escape still leaves the stage (AGENTS.md rule 5); M or Backspace closes the menu.
+- **Announcements:** "Command menu. Describe. 1 of 10.", "Speech: Full.", "Pinned: Where am I.", "Menu closed."
 
 ## 3. Mode contract
 
-The contract as built in Milestone 1 (`src/modes/types.ts`):
+The contract (`src/modes/types.ts`). Milestone 2 only added to it; nothing a Milestone 1 mode relied on changed.
 
 ```ts
 interface Mode {
@@ -80,25 +100,29 @@ interface Mode {
   exit(): void;                     // remove everything enter() added
   context?(): string | undefined;   // current binding context, matched against Binding.when
   help(profile: InputProfileId): string;
+  menuItems?(): MenuItemDef[];      // (M2) the mode's own commands for the command menu
+  menuAccess?: string;              // (M2) how a switch user opens the menu, for the menu card
   embedded?: EmbeddedBehavior;      // how the mode behaves inside a page
 }
 
 interface ModeContext {
-  session: Session;                 // scenario, focus layer, focus, history, scope
+  session: Session;                 // scenario, focus layer, focus, history, scope, order
   registry: CommandRegistry;
   announcer: Announcer;
   surface: MapSurface;              // the visible map, or a stand-in
-  settings: SettingsStore;          // input profile, verbosity, screen off
+  panel: InfoPanel;                 // (M2) the details panel beside the map
+  menu: MenuController;             // (M2) the command menu
+  settings: SettingsStore;          // every stage setting (section 11)
   host: HTMLElement;                // the element that holds focus while the mode runs
   embedded: boolean;
 }
 
 interface Binding {
-  profile: 'keyboard' | 'switch2';
-  input: string;                    // "ArrowUp", "Shift+d", "switch1", "switch2"
+  profile: 'keyboard' | 'switch2' | 'switch1';
+  input: string;                    // "ArrowUp", "Shift+d", "switch1", "switch2", "scan"
   command: CommandId;
   args?: CommandArgs;
-  when?: string;                    // only in this context, e.g. "cells" or "features"
+  when?: string;                    // only in this context: "cells", "features", "menu"
   keyLabel: string;                 // shown to people: "Right arrow"
   does: string;                     // shown to people: "Next cell"
 }
@@ -106,17 +130,25 @@ interface Binding {
 
 Rules that go with it:
 
-- A mode calls `startMode()` (`src/modes/base.ts`) in `enter`. It sets the host to `role="application"`, registers the mode's extension commands, attaches one `keydown` listener to the host, and subscribes to command results. `exit` calls the function `startMode()` returned, which undoes each of those. The shared teardown test (`expectCleanTeardown` in `tests/unit/helpers.ts`) checks listeners, live regions, host attributes, registered commands and that no key is captured after exit.
+- A mode calls `startMode()` (`src/modes/base.ts`) in `enter`. It sets the host to `role="application"`, registers the mode's extension commands and the mode-bound core commands (section 2), attaches `keydown`, `keyup`, `focusin` and `focusout` listeners to the host, starts the press interpreter and the scan timer, gives the command menu the mode's items, and subscribes to command results and to settings. `exit` calls the function `startMode()` returned, which undoes each of those, closes the menu, empties the details panel and clears the map marks. The shared teardown test (`expectCleanTeardown` in `tests/unit/helpers.ts`) checks listeners, live regions, host attributes, registered commands, the panel, the menu, and that no key is captured after exit; a second test checks that no timer is left.
 - Key listeners sit on the host only, never on the document. Keys typed in the stage controls do not reach the mode.
 - Tab is never bound, so focus can always leave. Keys with Ctrl, Alt or Meta pass through to the browser.
-- Escape runs `mode.exit` in every mode and profile. The mode manager (`src/modes/manager.ts`) sees the `exit` result, exits the mode and tells the page.
+- Escape runs `mode.exit` in every mode and profile, at once: press timing never delays or drops it. The mode manager (`src/modes/manager.ts`) sees the `exit` result, exits the mode and tells the page.
 - A binding may only name a command listed in the mode's `commands`.
+- Every mode includes `menuBindings()` in its bindings. While the menu is open only bindings with `when: 'menu'` act; while it is closed only the others do.
 - The help text and the key tables on the explainer page are built from the bindings, so they cannot drift from what the keys do.
-- The map is reached only through `MapSurface` (`src/map/surface.ts`). The real surface loads the ArcGIS SDK on demand. If the map cannot load, the mode still works by announcement.
+- The map is reached only through `MapSurface` (`src/map/surface.ts`). The real surface loads the ArcGIS SDK on demand. If the map cannot load, the mode still works by announcement. Milestone 2 added `arrows()` (the arrow picker's arrows), a `travel` argument to `fit()` and `setMotion()` (movement sensitivity, section 5.2), and a `cursor` argument to `outline()`.
+- A mode never creates page elements. What it wants shown in text beside the map goes through `ctx.panel.show()`; the page owns the element.
 
-Input profiles (`src/input/profiles.ts`): `keyboard` (arrows and named keys) and `switch2` (two keys simulating two switches: Space moves, Enter selects). In `switch2` every other key except Escape and Tab is ignored. One-switch auto-scan comes later and must have adjustable speed.
+Input profiles (`src/input/profiles.ts`):
 
-The announcer (`src/a11y/announcer.ts`) owns one polite and one assertive live region. A repeated message gets a trailing no-break space so screen readers speak it again. The stage and the embedded map show the last announcement as a visible caption (hidden from assistive technology, which already has the live region).
+- `keyboard`: arrows and named keys.
+- `switch2`: two keys stand in for two switches. Space moves, Enter selects. Every other key except Escape and Tab is ignored.
+- `switch1`: one switch with auto-scan. Space or Enter is the switch. A timer (`src/input/scanner.ts`) fires the command the mode binds to the input `scan`; the switch fires the command bound to `switch1`. The time on each item is a setting (0.4 to 6 seconds), the first item waits twice as long, and a press starts the wait again. `scan.toggle` pauses and resumes; while paused, the switch only starts the scan again. The scan stops while the map does not have focus, so it never acts while the user is in the stage controls (WCAG 2.2.1: adjustable and pausable).
+
+Press timing (hold duration, debounce, press patterns) sits between the keys and the bindings in every profile. It is described in section 11.
+
+The announcer (`src/a11y/announcer.ts`) owns one polite and one assertive live region. A repeated message gets a trailing no-break space so screen readers speak it again. The stage and the embedded map show the last announcement in the "Said" card (hidden from assistive technology, which already has the live region).
 
 ## 4. Layer decoration (build step)
 
@@ -124,8 +156,9 @@ The announcer (`src/a11y/announcer.ts`) owns one polite and one assertive live r
 
 | File | Contents |
 | --- | --- |
-| `neighbors.json` | Points: nearest feature in each of 8 compass sectors, with distance and bearing. Polygons: features that share a border, with shared border length, distance and bearing between centroids. |
-| `order.json` | Hilbert curve index and grid cell for every feature, at a cell size set per layer |
+| `neighbors.json` | Points: nearest feature in each of 8 compass sectors, with distance and bearing. Polygons: features that share a border, with shared border length, distance and bearing between centroids. Both (M2): `adjacent`, every feature next to each feature, for the arrow picker. |
+| `order.json` | Grid cell for every feature at a cell size set per layer, and three orders of the cells and features (M2): reading, snake and Hilbert |
+| `around.json` | (M2) For each feature, the 3 nearest features of every layer in the scenario, with distance and bearing |
 | `containment.json` | For each feature, the IDs of zones from every other layer in the scenario that contain it (point-in-polygon; for polygons, the zone holding the centroid plus any zones it overlaps) |
 | `context.json` | Containing city and supervisor district; nearest named neighbor from any loaded point layer |
 | `salience.json` | A rank for which features to mention first in an overview (start simple: population or area for zones, distance from the layer's center for points) |
@@ -145,7 +178,27 @@ Descriptions come later, generated offline from these facts.
 - **Salience:** population for zip code areas, area for cities and districts, distance from the layer's center for points.
 - **Labels** are built in `src/data/catalog.ts` from attributes: "Belmont Library", "Zip 94002, Belmont", "District 3", "Sky Londa (unincorporated)", "Caltrain station 12" (object id, because the layer has no names).
 
-## 5. First three modes
+### Decoration decisions (Milestone 2)
+
+- **Three orders in `order.json`** (`sequences.reading`, `sequences.snake`, `sequences.hilbert`). Each holds the cell ids in order, the features of each cell as rows, the flat feature order, and for every feature the distance and bearing of the step to the next and to the previous feature (`next`, `prev`). The steps are precomputed so an announcement can say "Southwest, 1.2 miles" without any geometry at run time. The Milestone 1 fields (`order`, `cells[].featureIds`, `hilbert`) are still there and equal the Hilbert sequence.
+- **Reading order.** Cells are the non-empty cells of the grid, taken by rows from the top, and left to right in a row. Inside a cell the features are split into rows from north to south, and each row is read from west to east. Polygons use their label point (the inside point in `index.json`).
+- **Row band.** Two points whose y values differ only slightly must be in the same row, or the order would zigzag. A row starts at its northernmost feature and takes every feature whose point lies no more than the row band south of it. The band is set per layer in `src/data/catalog.ts` as one eighth of the layer's cell size, and written to `order.json` as `rowBandM`:
+
+  | Layer | Cell size | Row band |
+  | --- | --- | --- |
+  | Libraries | 8 km | 1,000 m |
+  | Zip Code Points, City Boundaries | 10 km | 1,250 m |
+  | Zip Code Areas | 12 km | 1,500 m |
+  | Caltrain Railway Stations | 15 km | 2,000 m |
+  | Supervisor Districts | 30 km | 4,000 m |
+
+  A band of one eighth gives at most 8 rows in a cell. With it the 34 libraries fall into 24 rows; for example Westlake, John Daly and Bayshore (within 550 m north to south) read as one row from west to east. The rows are anchored, not chained: a feature joins the row only if it is within the band of the row's first feature, so a long diagonal line of points is cut into rows and cannot become one.
+- **Snake order.** Rows of cells alternate direction: the first row runs west to east, the second east to west. The rows of features inside a cell alternate too, starting in the direction of their row of cells.
+- **Each cell also stores its `center`**, so the view can follow a move between cells without computing it.
+- **Adjacency (`adjacent` in `neighbors.json`).** Polygons: every feature that shares a border (the Milestone 1 `borders`). Points: natural neighbors, which are the pairs joined by an edge of the Delaunay triangulation, computed on a flat projection in meters. Very long links are trimmed: a link longer than 3 times the median link of the layer is dropped (the limit is written as `trimLinksOverM`: 12.6 km for libraries, 14.7 km for zip code points, 21.8 km for Caltrain stations). Then bridges are added until every feature can be reached from every other one: each bridge is the shortest link from one group to a feature outside it. Links are always mutual, are marked `border`, `natural` or `bridge`, and are sorted by bearing, so they read clockwise from north. The starter layers needed no bridges; the bridge step is tested with made-up points.
+- **Around (`around.json`).** The 3 nearest features of each scenario layer, by distance between feature points (for polygons the inside point, so "nearest zip code area" means nearest label point, not nearest edge). The feature itself is left out of its own layer's list.
+
+## 5. The three modes
 
 ### 5.1 `focus-region` (baseline)
 
@@ -160,28 +213,35 @@ As built:
 - After a list arrives, `focus.next` and `focus.prev` (Page Down and Page Up) step through it.
 - Two switches: Space runs `region.scan`, Enter runs `region.act`.
 
-### 5.2 `segmentation`
+Milestone 2 additions to the baseline: the scan list ends with "Command menu", and with one switch the auto-scan reads the actions out and the switch does the one just heard. The feature highlighting is unchanged in shape and moved to the focus colors (section 8).
 
-Structure: grid cells ordered along a Hilbert curve, from `order.json`. Navigation: `cell.next` and `cell.prev` move between non-empty cells; `cell.enter` lists the cell's features and `focus.next` and `focus.prev` step through them; `cell.exit` returns to cells. The view zooms to fit the current cell and its neighbors. Every feature must belong to exactly one cell (test this).
+### 5.2 `reading-order`
 
-As built:
+Milestone 1's `segmentation`, reworked after hand testing: the Hilbert order was hard to follow. The old routes redirect here.
 
-- Two binding contexts: `cells` and `features`. Keyboard: arrows move, Enter goes into a cell (and describes a place once inside), Backspace goes back to the cells. Two switches: Space moves, Enter goes in; inside a cell Space moves and Enter comes back out.
-- A cell is announced as "Cell 4 of 10: Redwood City and Belmont. 4 libraries." The place names come from `order.json`.
-- Changing layer starts again at that layer's first cell.
+Structure: the grid cells and their features in the order chosen in the settings: reading order (the default), snake, or Hilbert (section 4). Navigation has two levels.
 
-### 5.3 `direction`
+- **Cells.** The mode starts at the cell level, on the top left cell. `cell.next` and `cell.prev` move between non-empty cells. A move to another row of cells says "Next row." (or "Previous row.") first. Past the last cell it says "End of the layer. Back to the first cell." and wraps.
+- **Features.** `cell.enter` (Select) focuses the first feature of the cell. `focus.next` and `focus.prev` then step through features, and do not stop at the end of the cell: the next step goes on into the next cell in order, and the cell outline and the view follow. `cell.exit` returns to the cell level, at the cell the focus had reached.
+- **What a feature step says** (`readingStepText`). Inside a row: "Bayshore Library, in Daly City. 3 of 34." To a new row in the cell: "Next row. Southeast, 1.6 miles: Brisbane Library, in Brisbane. 4 of 34." Into a new cell: "Next cell. Cell 5 of 10: San Mateo and Burlingame. East, 4 miles: ..." or, when that cell is in another row of cells, "Next row. Cell 2 of 10: ...". Past the last feature: "End of the layer. Back to the start. Cell 1 of 10: ...". The row drop, the cell and the end of the layer are said at every verbosity, so there is never a silent dead end. The direction and distance come from the precomputed steps.
+- **Movement sensitivity.** When a step moves the focus farther on screen than a set share of the view width (`jumpShare`, default 50 percent), the view zooms out until both ends are visible, pans, and zooms back in, so a sighted user can follow the jump. A shorter step glides. With motion off (the `motion` setting, or the system's `prefers-reduced-motion`), the view cuts straight to the new place; the announcement is the same in every case. The choice is made in the map surface (`planMove` in `src/map/surface.ts`) from the on-screen distance; the mode only passes the two ends of the move. The surface writes what it did to `data-last-move` (`travel`, `glide` or `cut`) for tests.
+- **Bindings.** Keyboard: arrows move, Enter goes into a cell and describes a place once inside, Backspace goes back to the cells. Two switches: Space moves; Enter goes into a cell, and on a place opens the command menu (which then has "Back to the cells"). One switch: the scan steps through cells, the switch goes in, the scan steps through the places, and the switch opens the command menu.
+- **Cursor.** While moving between cells the cell outline is the cursor and is drawn in the focus standard. Inside a cell the place has the cursor and the cell outline is plain ink.
+- A cell is announced as "Cell 4 of 10: Redwood City and Belmont. 4 libraries." Changing layer starts again at that layer's first cell. Changing the order keeps the current cell and place.
+- Every feature belongs to exactly one cell, and every order visits every feature once (tested).
 
-Structure: the neighbor graph. Keyboard: arrow keys and the 4 diagonal keys (or a modifier with arrows) call `focus.neighbor`. Switch: `neighbor.cycle` scans the directions that have a neighbor, `neighbor.go` moves. Announcement (screen reader style): "Northeast, 0.4 miles: Belmont Library, in District 2." Announcement (visual switch style): the name only, plus the highlight.
+### 5.3 `arrow-picker`
 
-As built:
+Replaces Milestone 1's `direction`, which jumped to the nearest feature in a compass sector. That was not the idea. The idea is "arrows to adjacent items", for views that show a feature's full information as soon as you land on it. The old routes redirect here.
 
-- Keyboard: arrow keys for north, east, south and west; Home, Page Up, End and Page Down for the corners, as on a number pad. The digits 1 to 9 work the same way. Space and Enter also run `neighbor.cycle` and `neighbor.go`.
-- The mode starts at the first feature in the layer's order.
-- The two announcement styles are the verbosity setting: "Standard" is the screen reader style, "Names only" is the visual switch style. They are not tied to the input profile, so any pairing can be tested.
-- The place in the standard style is the city when there is one ("in Belmont"), otherwise the supervisor district. "Full" gives both and the nearest named place.
-- On polygon layers `neighbor.cycle` goes through every feature that shares a border, clockwise from north, because two neighbors can lie in the same sector and the arrow keys reach only one of them.
-- The view fits the focus and every place one move away. The neighbor on offer gets a dashed diamond; the focus gets a solid ring.
+- **Structure:** the `adjacent` links in `neighbors.json` (section 4): shared borders for polygons, trimmed natural neighbors for points, bridges where needed. Every feature of every layer can be reached; a test walks every arrow of every layer with the real commands. This fixes the Milestone 1 limit where the arrow keys could not reach 15 of the 55 city features.
+- **Arrows.** From the focused feature a visible arrow is drawn to each adjacent feature. The arrows are ordered clockwise from north.
+- **Scrolling.** `arrow.next` and `arrow.prev` move through the arrows and wrap. The arrow on offer previews its target without moving: it is announced ("Northeast, 2.4 miles: Redwood Shores Branch, in Redwood City. Arrow 1 of 5."), drawn thick with an arrowhead, its target is highlighted and labeled on the map, and the details panel shows the target's name, direction, distance, city and district.
+- **Going.** `arrow.go` moves to the target. The `moved` result carries the target's attributes and the number of arrows that lead on, so the full information is shown in the panel and announced at once: "Belmont Library, in Belmont. 1110 Alameda de las Pulgas. Belmont. 5 arrows." There is no separate "open details" step. Verbosity sets how much is said (name only; standard attributes; everything); the panel always shows everything.
+- **Bindings.** Keyboard: Right or Down arrow, or Space, for the next arrow; Left or Up for the previous one; Enter to go. Tab itself is never bound (section 3), so the "Tab-style" scroll is Space. Two switches: one scrolls, one goes. One switch: the scan scrolls, the switch goes.
+- **Menu stop.** With a switch profile the scroll has one more stop after the last arrow, "Command menu"; Select there opens the menu. Keyboard users press M and have arrows only.
+- **Yellow marks one thing.** With no arrow on offer the focused feature has the focus mark. While an arrow is on offer the cursor is on its target, and the focused feature rests in ink (solid ink, thin ink ring). This follows the design reference drawing rather than the sentence in `docs/UI.md` that gives the focused feature the halo at all times.
+- The mode starts at the first feature of the layer's order. The view fits the focus and every place an arrow leads to.
 
 ## 6. Site structure
 
@@ -189,7 +249,8 @@ As built:
 - `/modes/<mode-id>?scenario=<id>`: the explainer for one mode, with a button to open the test stage.
 - `/modes/<mode-id>/stage?scenario=<id>`: the full-screen test stage.
 - `/example-page?mode=<mode-id>`: an example page with an embedded map, labeled "Example page".
-- Global controls on every stage: "simulate my input" (keyboard, 2 switches), "screen off" (hides the map visually, keeps it for assistive technology), scan speed, and verbosity.
+- Mode ids: `reading-order`, `arrow-picker`, `focus-region`. The Milestone 1 ids redirect, with their query string kept: `segmentation` to `reading-order`, `direction` to `arrow-picker` (the explainer, the stage, and `?mode=` on the example page).
+- Controls on every stage: "simulate my input" (keyboard, 2 switches, 1 switch), verbosity, "screen off" (hides the map visually, keeps it for assistive technology), and for one switch the seconds on each item and a pause button. Every other setting is in the command menu's Settings page.
 
 ## 7. Scenarios
 
@@ -210,37 +271,134 @@ The default focus layer of `starter` is Libraries. `layer.next` (L on the keyboa
 - **Example page** content is made up ("Places to read"), is labeled "Example page" at the top, and has no county branding. Every page footer says the site is a personal project and not an official county website.
 - **Tests read a probe.** The stage and embedded map set `window.__lab` (command log, input count, announcements, focus). Browser tests and later measurements use it.
 
-## 9. Known limits after Milestone 1
+### Site decisions (Milestone 2)
 
-- **Escape needs a third key.** With two real switches there is no Escape. Leaving the stage, changing layer, help and "where am I" are keyboard only for now. The Inspect menu in Milestone 2 should offer them to switch users.
+- **The look is "Blueprint sketch"** (`docs/UI.md`). The tokens are CSS custom properties in `src/styles.css`. There is no UI framework and no Tailwind. Light theme only.
+- **Fonts are self-hosted**: Space Grotesk (500, 700) and Lexend (400, 600), Latin subset, as woff2 files in `public/fonts/` with their SIL Open Font License files beside them. The footer links to the licenses. Nothing is requested from Google Fonts.
+- **Header:** the site name with the mint marker under "Lab", and three rounded folder tabs: Overview, Modes, Example page. Each mode page has the mode selector (square segments, real buttons with `aria-pressed`; choosing one loads that mode's route) and the scenario chip.
+- **The stage has no site tabs.** The design reference draws the stage inside the tabbed page, but rule 5 says the stage hides all other page content, so the stage keeps only a bar: its title, the mode selector, the scenario chip and the leave button. Choosing another mode on the stage opens that mode's stage with the same settings.
+- **Stage layout:** the map frame and the "Said" card on the left; on the right the details panel, the command menu card, the settings summary (Input, Speech, Profile) and the profile name field. On a wide screen the side column scrolls by itself so the map never moves; on a narrow one everything stacks.
+- **One focus standard** (`docs/UI.md`): yellow `#FFDD00` and near-black `#0B0C0C`, at least 3 px. Keyboard focus (`:focus-visible`) and the scan cursor (`.is-scanned`) are the same CSS rules, so they cannot drift apart. The declarations are marked `!important` so that no component state (an active tab, a pressed segment) can override them. Yellow appears in the style sheet once, as the `--focus` token, and a unit test checks that.
+- **The map uses the same standard.** `src/a11y/focus-style.ts` reads the colors and widths from the CSS custom properties, and the map surface builds its symbols from them: S4 for a point (near-black ring 4 px inside a yellow halo 8 px, plus solid ink), S5 for an area and for the cell cursor (yellow band 10 px under a near-black outline 3.5 px). The Milestone 1 shape cues stay: a ring for the focus, a diamond for a point on offer, hatching for a focused area. The surface writes what it drew to `data-focus-mark` and `data-candidate-mark`, and a browser test compares those with the computed style of a focused button and of a scanned button.
+- **Contrast.** The indicator is two colors on purpose: near-black gives 3:1 or more on every light ground (white 19.4:1, tint 17.1:1, the light gray basemap's land and water), and yellow gives it on dark ground (dark imagery, the black "screen off" frame). A unit test computes the ratios. Map layers are drawn in ink (13.6:1 on the plain background) and each line lies on a paper-colored line so it holds on any basemap.
+- **Map layers are ink only** and differ by shape, never by color: circle, square and triangle markers for the three point layers; short dots, dashes and long dash-dots for the three zone layers. Diamonds are kept for neighbors on offer in the arrow picker. The plain background (no basemap key) is white.
+- **Cursor size** (S6) is a setting: `large` thickens the page focus (6 px outline, 4 px away) and scales the map marks by 1.5.
+- **Details panel.** A card beside the map that shows in text what the map shows in marks. The arrow picker uses it for the preview and for the full information on landing.
+- **Settings in the URL.** Every setting has a parameter and is left out when it is at its default (the input profile and verbosity are always written): `input`, `verbosity`, `screen=off`, `order`, `motion=off`, `jump`, `scan`, `cursor`, `pin`, `debounce`, `hold`, `longhold`, `longholddo`, `presses`, `presseswithin`, `pressesdo`, and `profile` for the name of the profile in use. Values are checked on the way in: numbers are clamped and unknown choices are dropped.
+
+## 9. Known limits after Milestone 2
+
+Still true from Milestone 1:
+
 - **Caltrain stations have no names** in the county service (object id only), and 20 of the 33 are outside the county, so they have no city or district. They are announced as "Caltrain station 12".
 - **The record limit is not reached** by the starter layers (55 features at most, against a limit of 2,000). The code path is tested with a small pretend limit. A large layer is needed to show it for real.
 - **The live query needs the network.** If the county service is down, the focus region says the search did not work. Browser tests answer the query from the snapshot.
-- **The ArcGIS SDK loads its workers and fonts from Esri's CDN** at run time. The map needs the network even though the data is local.
+- **The ArcGIS SDK loads its workers and fonts from Esri's CDN** at run time. The map needs the network even though the data is local. The label on the arrow picker's target is drawn by the SDK, so it is in the SDK's sans-serif font, not Space Grotesk.
 - **Polygon overlap is estimated** from sample points, and polygon neighbors depend on a 5 meter tolerance. Neither has been checked against an exact overlay.
-- **The arrow keys do not reach every polygon.** One neighbor per sector leaves 15 of 55 city features and 1 of 33 zip code areas unreachable by arrows alone when starting from the first feature. `neighbor.cycle` reaches them all. Point layers are fully connected.
 - **"Where am I" has no nearest street.** No street layer is in the scenario.
-- **Not tested with a real screen reader or real switches yet.** axe-core and keyboard tests pass, but nobody has listened to it.
+- **Not tested with a real screen reader or real switches yet.** axe-core, keyboard and timing tests pass, but nobody has listened to it, and auto-scan in particular will be chatty with speech.
 - **The stage is not scanned inside the map canvas.** axe-core passes on every route with the map drawn, but the SDK's own markup is hidden from it.
 - **Input counts are a best case.** The task tests take the shortest known path. They measure the mode, not a person finding their way.
-- **Not built yet:** `focus.parent`, `focus.child`, `info.around`, `info.containedBy`, `filter.set`, `filter.clear`, `mode.settings`; the narrative pages beyond a placeholder; scoring.
 
-Input counts measured by the task tests (reach Belmont Library):
+New in Milestone 2:
 
-| Mode | Keyboard | Two switches |
+- **Escape closes nothing but the stage.** With the command menu open, Escape still leaves the stage (rule 5: Escape always leaves). M, Backspace or "Close the menu" closes the menu.
+- **Switch users reach the menu at set places only**, unless they turn on a press pattern: on a place in reading order (not at the cell level), after the last arrow in the arrow picker, as the last action in the focus region. From the cell level it takes two presses.
+- **A multi-press pattern does not hold back its first presses.** With "3 presses open the menu", the first two presses still do their normal action at once and only the third runs the pattern. Waiting to see whether more presses follow would delay every press. A long hold has no such side effect, which is one reason it is the suggested pattern.
+- **With hold timing on, a press counts when the key is let go**, not when it goes down, and keyboard auto-repeat is ignored. Holding an arrow key to repeat then does nothing.
+- **Press patterns apply to inputs the mode uses in its current context.** A key with no binding is not timed and cannot start a pattern.
+- **Naming a profile needs typing.** The name field is for keyboard and pointer users. A switch user saves from the menu and gets "Profile 1", "Profile 2".
+- **Settings rows only step forward.** Select moves a setting to its next value and wraps; there is no "previous value".
+- **The arrow picker can show many arrows.** One unincorporated area has 25 neighbors. Scrolling to the right one is slow, most of all with one switch.
+- **Around uses label points for areas**, so "nearest zip code area" can differ from the area whose edge is nearest.
+- **Bridge links are untested on real data**: the starter layers need none.
+- **Movement sensitivity is measured when the step starts.** If the view is still moving from the step before, the distance is measured on the old view.
+- **The embedded map shows the menu card only while it is open**, and a profile saved in another mode applies its settings there without changing the mode.
+- **No dark theme.** It is not designed yet (`docs/UI.md`).
+- **Not built yet:** `focus.parent`, `focus.child`, `filter.set`, `filter.clear`; the narrative pages beyond a placeholder; scoring.
+
+Inputs measured by the task tests (reach Belmont Library from where the mode starts). For one switch the cost is mostly time, so the scan steps that went by are given too; each lasted 0.4 to 1 second in the tests.
+
+| Mode | Keyboard | Two switches | One switch |
+| --- | --- | --- | --- |
+| `focus-region` | 3 | 11 | 3, and 8 scan steps |
+| `reading-order`, reading order | 8 | 8 | 1, and 7 scan steps |
+| `reading-order`, snake order | 9 | 9 | 1, and 8 scan steps |
+| `reading-order`, Hilbert order | 6 | 6 | 1, and 5 scan steps |
+| `arrow-picker` | 21 | 21 | 5, and 16 scan steps |
+
+Reading these numbers:
+
+- Hilbert order is the shortest for this target and reading order costs 2 more inputs, because Belmont is in the eighth cell of ten by rows but the fifth along the curve. Reading order was chosen because it can be followed, not because it is shorter.
+- The arrow picker starts in the far north west (Westlake Branch Library), 5 arrows away from Belmont. Each hop costs the scrolls to the right arrow plus one Select. Milestone 1's direction mode took 2 inputs for the same task, from a different start and with one key per direction; the two are not comparable, and a fair comparison needs tasks with the same start.
+- The focus region count is low because Belmont is near the middle of the map, where the region starts. A target far from the middle will cost more.
+- One switch always needs the fewest presses and the most time.
+
+## 10. Milestone 2: what was built
+
+Milestone 2 followed hand testing of the three Milestone 1 modes, and replaced the proposal that stood here.
+
+1. **Interface design**: the Blueprint sketch look and one focus standard (section 8, `docs/UI.md`).
+2. **Reading order mode**, a rework of `segmentation` (section 5.2).
+3. **Arrow picker mode**, replacing `direction` (section 5.3).
+4. **One-switch auto-scan**, the `switch1` profile (section 3).
+5. **Input timing settings**: press patterns, debounce, hold duration (section 11).
+6. **Command menu**, with `info.around`, `info.containedBy` and `mode.settings` (section 2.1).
+7. **Settings profiles**: one settings object, named profiles, sharing as a URL (section 11).
+
+`focus-region` was kept as it was, with its feature highlighting.
+
+## 11. Input timing and settings profiles
+
+### 11.1 Press timing
+
+Press timing is treated as an ability, like sight or reach. A press interpreter (`src/input/timing.ts`) sits between the keys and the commands in every input profile. Everything is off by default, and every time is a setting.
+
+| Setting | What it does | Range |
 | --- | --- | --- |
-| `focus-region` | 3 | 11 |
-| `segmentation` | 6 | 6 |
-| `direction` | 2 | 8 |
+| Hold duration (`holdMs`) | A press must last this long to count. Shorter presses are dropped. | 0 to 2 s |
+| Debounce (`debounceMs`) | A press that starts within this time of the end of the last press that counted is dropped. For tremor. | 0 to 2 s |
+| Long hold (`longHoldMs`, `longHoldCommand`) | A press held this long runs the mapped command, once, at that moment, instead of its normal action. | 0 to 5 s |
+| Several presses (`multiCount`, `multiWindowMs`, `multiCommand`) | This many presses of one input inside the window run the mapped command. | 2 to 5 presses in 0.3 to 5 s |
 
-The focus region count is low because Belmont is near the middle of the map, where the region starts. A target far from the middle will cost more.
+- **Commands a pattern can run:** open the menu, leave the map, describe, where am I, pause or resume scanning, help.
+- **The suggested pattern is a long hold of 1 second for "open the menu"** (`longHoldCommand` defaults to `menu.open`; `longHoldMs` defaults to 0, which is off). It gives every profile one way into the menu from anywhere, and so gives switch users a way out of the stage.
+- **Order of the checks:** debounce first, then hold duration, then patterns. Debounce is measured per input, from the end of the last press that counted, so a press that was too short does not hold back the next one.
+- **When timing is on, a press is decided when the key is let go** if hold duration or long hold is in use, so a long hold does not also run the normal action. With all timing off, every key down is a press at once, as in Milestone 1.
+- **Escape is not timed.** It always leaves at once.
+- **Honest counts.** A command run by a pattern is logged with the pattern's name and its number of presses. A dropped press is logged in `registry.ignored` with its reason (`debounce` or `too-short`). `inputCount()` counts commands that came from a physical input; `pressCount()` adds the dropped presses. The lab probe (`window.__lab`) gives both.
+- A press in progress is forgotten when the map loses focus or the mode exits, so no timer outlives the mode.
 
-## 10. Proposed Milestone 2
+### 11.2 One settings object
 
-1. **One-switch auto-scan** (`switch1` profile): a timer offers the next item and the single switch selects it. Speed is adjustable and scanning can be paused (WCAG 2.2.1). This brings back the scan speed control on the stage. It reuses `neighbor.cycle`, `cell.next` and `region.scan`.
-2. **Inspect menu**, reachable from every profile: describe, where am I, around, contained by, change layer, help, leave. This removes the need for Escape and letter keys, and is where `info.around`, `info.containedBy` and `mode.settings` get built.
-3. **List flattening mode**: the layer as one ordered list with headings by city, using `order.json` and `containment.json`. The plainest screen reader baseline.
-4. **Radar sweep mode**: a bearing sweeps around the focus and announces neighbors as it passes them, with adjustable speed and pause.
-5. **Zone navigation**: `focus.parent` and `focus.child`, to go from a city to the libraries inside it and back.
-6. **A second scenario with a large layer** (for example Building Footprints), to show the record limit for real and to test the "too large to decorate" path.
-7. **A first pass with a real screen reader** (VoiceOver and NVDA) on all three modes, and fixes from it.
+Every stage setting is one object (`Settings` in `src/session/settings.ts`): input profile, verbosity, screen off, order, map motion, the long-move share, the scan time, cursor size, pinned commands, and the seven press timing values. `sanitizeSettings()` makes any input into valid settings (numbers clamped, unknown choices replaced by the default), and it is used for the URL, for stored profiles and for every change.
+
+All of it can be changed from the command menu's Settings and Press timing pages with any input profile. The stage bar keeps quick controls for the input profile, verbosity, screen off and scan speed.
+
+### 11.3 Profiles
+
+A profile is a named copy of the settings object plus the mode it was saved in (`src/session/profiles.ts`, `src/session/profile-menu.ts`).
+
+- **Save:** type a name in the stage's "Profile name" field, or choose "Save these settings as a new profile" on the menu's Profiles page, which uses the next free name ("Profile 1"). Saving under an existing name replaces it.
+- **Switch:** the Profiles page lists the saved profiles. Choosing one applies all its settings at once. A profile saved in another mode opens that mode's stage with the profile's settings, because each mode has its own route.
+- **Share:** the stage keeps its address in step with the settings, so the address is the shareable form of a profile. "Copy a link to these settings" puts it on the clipboard. The link names the mode, every setting that is not at its default, and the profile's name. Opening it sets everything up and saves nothing.
+- **Storage:** `localStorage`, under the key `map-lab.profiles.v1`. Every read and write is inside try and catch, because storage can be blocked, full or missing; even reading `window.localStorage` can throw. If a save fails, the user is told, the settings stay in use, and the address of the page is the fallback copy. Stored profiles are checked with `sanitizeSettings()` when they are read, and broken entries are skipped.
+- The settings summary shows the profile in use, or "Commute, changed" after a setting was changed, or "Not saved". The address names the profile only while the settings are still the profile's.
+- Nothing about a profile leaves the browser unless the user shares the link.
+
+## 12. Proposed Milestone 3
+
+Carried over from the Milestone 2 proposal:
+
+1. **List flattening mode**: the layer as one ordered list with headings by city, using `order.json` and `containment.json`. The plainest screen reader baseline. The reading order sequence is already the list; this adds the headings and a jump from heading to heading.
+2. **Radar sweep mode**: a bearing sweeps around the focus and announces neighbors as it passes them, with adjustable speed and pause. It can reuse the scan timer and the `adjacent` links.
+3. **Zone navigation**: `focus.parent` and `focus.child`, to go from a city to the libraries inside it and back. The command menu's "Inside which zones" result is the natural place to start a `focus.parent`.
+4. **A second scenario with a large layer** (for example Building Footprints), to show the record limit for real, to test the "too large to decorate" path, and to see whether arrows and cells still work with thousands of features.
+5. **A first pass with a real screen reader** (VoiceOver and NVDA) and, if possible, a real switch, on all three modes, and fixes from it. Auto-scan with speech needs the most attention: announcements may need to be shorter, or the scan may need to wait for speech to end.
+
+New, from this milestone:
+
+6. **Tasks with a common start**, so input counts can be compared across modes, and a time measure beside the input count for one switch.
+7. **A way to reduce arrows** where a feature has many neighbors (group by direction, or only the longest shared borders first).
+8. **A dark theme**, once it is designed.
+9. **Scoring and the compatibility grid** on the narrative pages, from the measured counts.

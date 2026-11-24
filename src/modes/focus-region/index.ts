@@ -28,6 +28,7 @@ import {
   menuBindings,
   renderCore,
   scanBindings,
+  showFeature,
   startMode,
 } from '../base';
 import type { Mode, ModeContext } from '../types';
@@ -252,13 +253,15 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
   const render = (result: CommandResult): void => {
     const surface = ctx!.surface;
     switch (result.kind) {
-      case 'region':
-        surface.highlight(null);
-        surface.region(result.bbox);
-        break;
       case 'moved':
         // Stepping through results: mark the place but keep the view on the region.
         surface.highlight(result.to);
+        showFeature(ctx!, result.to, 'Result');
+        break;
+      case 'region':
+        ctx!.panel.show(null);
+        surface.highlight(null);
+        surface.region(result.bbox);
         break;
       case 'layerChanged':
         surface.clear();

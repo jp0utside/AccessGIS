@@ -1,7 +1,10 @@
 // Core systems: command registry, core commands, announcer, input profiles, phrasing.
 
 import { afterEach, describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { Announcer } from '../../src/a11y/announcer';
+import { FOCUS_FALLBACK, contrast } from '../../src/a11y/focus-style';
 import {
   NOT_YET_AVAILABLE,
   REGISTERED_BY_MODE,
@@ -441,5 +444,51 @@ describe('phrasing', () => {
         direction: 'N',
       }),
     ).toBe('Nothing to the north.');
+  });
+});
+
+describe('focus standard colors', () => {
+  const { focus, text, ink, paper } = FOCUS_FALLBACK;
+  // Grounds a focus indicator can sit on: page, tint, the plain map, a light gray basemap
+  // (land and water), dark imagery and black (screen off).
+  const grounds = ['#ffffff', '#eaf1ff', '#f4f4f2', '#d6dadc', '#2b3a2e', '#000000'];
+
+  it('the style sheet and the fallback agree on the tokens', () => {
+    const css = readFileSync(path.resolve(process.cwd(), 'src/styles.css'), 'utf8');
+    expect(css).toContain('--focus: ' + focus);
+    expect(css).toContain('--focus-text: ' + text);
+    expect(css).toContain('--ink: ' + ink);
+    expect(css).toContain('--map-ring: ' + FOCUS_FALLBACK.ringPx);
+    expect(css).toContain('--map-halo: ' + FOCUS_FALLBACK.haloPx);
+    expect(css).toContain('--map-band: ' + FOCUS_FALLBACK.bandPx);
+    expect(css).toContain('--map-outline: ' + FOCUS_FALLBACK.outlinePx);
+    // Yellow is the focus color and nothing else: it appears only through the token.
+    expect(css.match(/#ffdd00/gi)).toHaveLength(1);
+  });
+
+  it('yellow and near-black together reach 3:1 on every ground, light or dark', () => {
+    expect(contrast('#000000', '#ffffff')).toBeCloseTo(21, 0);
+    // The two parts of the indicator against each other.
+    expect(contrast(focus, text)).toBeGreaterThan(10);
+    for (const ground of grounds) {
+      const best = Math.max(contrast(focus, ground), contrast(text, ground));
+      expect(best, 'on ' + ground).toBeGreaterThanOrEqual(3);
+    }
+    // On the lab's own light grounds the near-black part alone carries it, at 3 px or more.
+    for (const ground of ['#ffffff', '#eaf1ff', '#f4f4f2', '#d6dadc']) {
+      expect(contrast(text, ground)).toBeGreaterThanOrEqual(3);
+    }
+    expect(FOCUS_FALLBACK.ringPx).toBeGreaterThanOrEqual(3);
+    expect(FOCUS_FALLBACK.outlinePx).toBeGreaterThanOrEqual(3);
+  });
+
+  it('ink lines and quiet text meet their contrast levels on paper and tint', () => {
+    for (const ground of [paper, '#eaf1ff']) {
+      expect(contrast(ink, ground)).toBeGreaterThanOrEqual(7);
+      expect(contrast('#44506a', ground)).toBeGreaterThanOrEqual(4.5);
+    }
+    // Map layers are drawn in ink on the plain background and the light gray basemap.
+    expect(contrast(ink, '#f4f4f2')).toBeGreaterThanOrEqual(3);
+    expect(contrast(ink, '#d6dadc')).toBeGreaterThanOrEqual(3);
   });
 });

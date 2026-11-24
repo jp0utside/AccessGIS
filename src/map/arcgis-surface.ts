@@ -506,9 +506,14 @@ export class ArcgisSurface implements MapSurface {
    * near-black border. Each line lies on a paper line so it shows on any basemap.
    */
   arrows(arrows: ArrowSpec[] | null): void {
-    this.run(() => {
+    this.run((view) => {
       const st = (this.style = readFocusStyle());
       const graphics: Graphic[] = [];
+      // The name sits above its target, or below it when the target is near the top edge.
+      const labelOffset = (a: ArrowSpec): string => {
+        const at = view.toScreen(new Point({ longitude: a.to[0], latitude: a.to[1] }));
+        return at && at.y < 70 ? '-44px' : '34px';
+      };
       const line = (a: ArrowSpec, width: number, color: string, head: boolean) =>
         new Graphic({
           geometry: {
@@ -558,7 +563,7 @@ export class ArcgisSurface implements MapSurface {
               backgroundColor: st.focus,
               borderLineColor: st.text,
               borderLineSize: 1.5,
-              yoffset: '34px',
+              yoffset: labelOffset(a),
               font: { size: '14px', weight: 'bold', family: 'sans-serif' },
             },
           } as never),

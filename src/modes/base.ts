@@ -7,11 +7,14 @@ import type {
   CommandHandler,
   CommandId,
   CommandResult,
+  Fact,
+  FeatureFacts,
   InputProfileId,
 } from '../commands/types';
 import {
   aroundText,
   blockedText,
+  capitalize,
   containedByText,
   describedText,
   layerChangedText,
@@ -203,6 +206,21 @@ export function scanBindings(
   ];
 }
 
+/** Show a feature in the details panel: its name, where it is, and any facts given. */
+export function showFeature(
+  ctx: ModeContext,
+  feature: FeatureFacts,
+  kicker: string,
+  facts: Fact[] = [],
+): void {
+  const rows: Fact[] = [];
+  if (feature.context?.city) rows.push({ label: 'City', value: feature.context.city.name });
+  if (feature.context?.district) {
+    rows.push({ label: 'District', value: feature.context.district.name });
+  }
+  ctx.panel.show({ kicker, title: feature.label, rows: [...rows, ...facts] });
+}
+
 /** Map feedback for the results of core commands. */
 export function renderCore(result: CommandResult, ctx: ModeContext): void {
   const { surface } = ctx;
@@ -210,8 +228,20 @@ export function renderCore(result: CommandResult, ctx: ModeContext): void {
     case 'moved':
       surface.candidate(null);
       surface.highlight(result.to);
+      showFeature(
+        ctx,
+        result.to,
+        result.position
+          ? capitalize(result.to.noun) +
+              ' ' +
+              result.position.index +
+              ' of ' +
+              result.position.total
+          : 'Selected ' + result.to.noun,
+      );
       break;
     case 'layerChanged':
+      ctx.panel.show(null);
       surface.clear();
       surface.setFocusLayer(result.layerId);
       surface.fit([ctx.session.layer.order.bbox]);

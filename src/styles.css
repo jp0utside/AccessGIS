@@ -94,7 +94,9 @@ button {
    Keyboard focus (:focus-visible) and the switch scan cursor (.is-scanned) share these rules.
    ------------------------------------------------------------------------------------------ */
 
-:focus-visible {
+/* The transparent outline becomes a visible one in forced-colors (high contrast) mode. */
+:focus-visible,
+.is-scanned {
   outline: 3px solid transparent;
 }
 

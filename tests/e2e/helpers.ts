@@ -105,7 +105,9 @@ export async function reportInputs(
 ): Promise<number> {
   const logged = await probe.inputCount(page);
   expect(logged, 'every key press became exactly one logged command').toBe(presser.count);
-  const line = task + ': ' + logged + ' inputs';
+  // With one switch the cost is also time: the scan steps that went by while waiting.
+  const steps = (await probe.log(page)).filter((e) => e.source?.input === 'scan').length;
+  const line = task + ': ' + logged + ' inputs' + (steps ? ' and ' + steps + ' scan steps' : '');
   info.annotations.push({ type: 'inputs', description: line });
   console.log('[inputs] ' + info.project.name + ' | ' + line);
   return logged;

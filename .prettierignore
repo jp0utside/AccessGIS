@@ -5,3 +5,5 @@ test-results
 playwright-report
 package-lock.json
 *.md
+# Design reference markup from the design canvas: kept exactly as exported.
+docs/design/

@@ -124,7 +124,8 @@ test.describe('arrow-picker: reach Belmont Library', () => {
     expect(await probe.focus(page)).toMatchObject({ layerId: 'libraries', label: TARGET });
     expect(keys.count).toBe(route.length);
     expect(await probe.inputCount(page)).toBe(keys.count + 1);
-    const line = 'arrow-picker, one switch: ' + keys.count + ' inputs';
+    const steps = (await probe.log(page)).filter((e) => e.source?.input === 'scan').length;
+    const line = 'arrow-picker, one switch: ' + keys.count + ' inputs and ' + steps + ' scan steps';
     info.annotations.push({ type: 'inputs', description: line });
     console.log('[inputs] ' + info.project.name + ' | ' + line);
   });

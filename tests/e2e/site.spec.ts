@@ -292,6 +292,150 @@ test.describe('test stage', () => {
   });
 });
 
+test.describe('focus standard', () => {
+  const rgb = (hex: string): string => {
+    const n = parseInt(hex.slice(1), 16);
+    return 'rgb(' + (n >> 16) + ', ' + ((n >> 8) & 255) + ', ' + (n & 255) + ')';
+  };
+  const look = (page: Page, selector: string) =>
+    page.locator(selector).evaluate((el) => {
+      const css = getComputedStyle(el);
+      return {
+        background: css.backgroundColor,
+        color: css.color,
+        shadow: css.boxShadow,
+        outline: css.outlineWidth + ' ' + css.outlineStyle + ' ' + css.outlineColor,
+        outlineOffset: css.outlineOffset,
+      };
+    });
+  const mark = async (page: Page, name: string) =>
+    JSON.parse((await page.locator('.map-view').getAttribute(name)) ?? 'null') as {
+      halo: string;
+      haloPx: number;
+      ring: string;
+      ringPx: number;
+      shape: string;
+    } | null;
+  const DESCRIBE = '[data-testid="menu"] [data-item="describe"]';
+  const YELLOW = 'rgb(255, 221, 0)';
+  const NEAR_BLACK = 'rgb(11, 12, 12)';
+
+  /** Tab from the map until the Describe row has keyboard focus. */
+  const tabToDescribe = async (page: Page): Promise<void> => {
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press('Tab');
+      if (await page.locator(DESCRIBE).evaluate((el) => el === document.activeElement)) return;
+    }
+    throw new Error('Tab never reached the Describe row');
+  };
+
+  test('keyboard focus and the scan cursor look the same, on a button and on a map feature', async ({
+    page,
+  }) => {
+    await openStage(page, 'arrow-picker', { map: 'on' });
+    await mapSettled(page);
+    // A button with keyboard focus.
+    await tabToDescribe(page);
+    await expect(page.locator(DESCRIBE)).toBeFocused();
+    const focused = await look(page, DESCRIBE);
+    expect(focused.background).toBe(YELLOW);
+    expect(focused.color).toBe(NEAR_BLACK);
+    expect(focused.shadow).toContain(NEAR_BLACK + ' 0px -5px 0px 0px inset');
+    // The same button under the scan cursor, with focus back on the map.
+    await page.getByTestId('map-host').focus();
+    await page.keyboard.press('m');
+    await expect(page.locator(DESCRIBE)).toHaveClass(/is-scanned/);
+    await expect(page.locator(DESCRIBE)).not.toBeFocused();
+    expect(await look(page, DESCRIBE)).toEqual(focused);
+    await page.keyboard.press('m');
+
+    // A map feature with the focus: the same yellow and near-black, as a halo and a ring.
+    await expect.poll(() => mark(page, 'data-focus-mark')).not.toBeNull();
+    const focusMark = (await mark(page, 'data-focus-mark'))!;
+    expect(rgb(focusMark.halo)).toBe(focused.background);
+    expect(rgb(focusMark.ring)).toBe(focused.color);
+    expect(focusMark).toMatchObject({ haloPx: 8, ringPx: 4, shape: 'ring' });
+    // A map feature under the scan cursor (the arrow on offer): the same colors and widths,
+    // told apart from the focus by its shape.
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => mark(page, 'data-candidate-mark')).not.toBeNull();
+    const scanMark = (await mark(page, 'data-candidate-mark'))!;
+    expect({ ...scanMark, shape: '' }).toEqual({ ...focusMark, role: 'candidate', shape: '' });
+    expect(scanMark.shape).toBe('diamond');
+    // Yellow marks one thing at a time: the focused feature rests in ink meanwhile.
+    expect(await mark(page, 'data-focus-mark')).toMatchObject({ role: 'resting', halo: '' });
+  });
+
+  test('areas and the cell cursor use the same standard; the large cursor setting scales it', async ({
+    page,
+  }) => {
+    await openStage(page, 'reading-order', { map: 'on', query: { cursor: 'large' } });
+    await mapSettled(page);
+    // Between cells, the cell is the cursor.
+    await expect(page.locator('.map-view')).toHaveAttribute('data-outline', 'cursor');
+    await tabToDescribe(page);
+    const focused = await look(page, DESCRIBE);
+    expect(focused.background).toBe(YELLOW);
+    expect(focused.outline).toBe('6px solid ' + NEAR_BLACK);
+    expect(focused.outlineOffset).toBe('4px');
+    await page.getByTestId('map-host').focus();
+    await page.keyboard.press('m');
+    expect(await look(page, DESCRIBE)).toEqual(focused);
+    await page.keyboard.press('m');
+    // Inside a cell the place is the cursor and the cell outline is plain.
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.map-view')).toHaveAttribute('data-outline', 'plain');
+    await expect.poll(() => mark(page, 'data-focus-mark')).toMatchObject({ haloPx: 12, ringPx: 6 });
+    // An area (S5): a wide yellow band under a near-black outline.
+    await page.keyboard.press('l');
+    await page.keyboard.press('l');
+    await page.keyboard.press('l');
+    await page.keyboard.press('Enter');
+    await expect
+      .poll(() => mark(page, 'data-focus-mark'))
+      .toMatchObject({ kind: 'area', halo: '#ffdd00', ring: '#0b0c0c', haloPx: 15, ringPx: 5 });
+  });
+
+  test('every focusable control on a page and on the stage gets the yellow focus', async ({
+    page,
+  }) => {
+    for (const url of [
+      '/modes/reading-order?scenario=starter',
+      '/modes/reading-order/stage?scenario=starter&map=off&input=switch1&scan=6000',
+    ]) {
+      await page.goto(url);
+      await page.locator('main').first().waitFor();
+      if (url.includes('/stage')) {
+        await expect(page.getByTestId('stage')).toHaveAttribute('data-ready', 'true');
+      }
+      const seen = new Set<string>();
+      for (let i = 0; i < 60; i++) {
+        await page.keyboard.press('Tab');
+        const info = await page.evaluate(() => {
+          const el = document.activeElement as HTMLElement | null;
+          if (!el || el === document.body) return null;
+          const css = getComputedStyle(el);
+          return {
+            key: el.tagName + '|' + (el.id || el.textContent!.trim().slice(0, 30)),
+            tag: el.tagName,
+            yellow: [css.backgroundColor, css.outlineColor, css.boxShadow].some((v) =>
+              v.includes('rgb(255, 221, 0)'),
+            ),
+            black: [css.color, css.outlineColor, css.boxShadow, css.borderTopColor].some((v) =>
+              v.includes('rgb(11, 12, 12)'),
+            ),
+          };
+        });
+        if (!info) continue;
+        if (seen.has(info.key)) break;
+        seen.add(info.key);
+        expect(info.yellow && info.black, 'focus style on ' + info.key).toBe(true);
+      }
+      expect(seen.size).toBeGreaterThan(5);
+    }
+  });
+});
+
 test.describe('command menu', () => {
   const scanned = (page: Page) => page.locator('[data-testid="menu"] .is-scanned');
 
@@ -308,6 +452,7 @@ test.describe('command menu', () => {
       'Inside which zones',
       'Change layerLibraries',
       'Settings',
+      'Profiles',
       'Help',
       'Close the menu',
       'Leave the stage',
@@ -413,6 +558,115 @@ test.describe('command menu', () => {
     expect(await probe.lastSaid(page)).toBe('You left the map.');
     await expect(menu).toBeHidden();
     await expect(page.getByTestId('map-host')).toBeFocused();
+  });
+});
+
+test.describe('settings profiles', () => {
+  const summary = (page: Page) => page.getByTestId('settings-summary');
+  const row = (page: Page, name: string | RegExp) =>
+    page.getByTestId('menu').getByRole('button', { name });
+
+  test('save a named profile, change settings, switch back, and find it after a reload', async ({
+    page,
+  }) => {
+    await openStage(page, 'reading-order');
+    await expect(summary(page)).toContainText('Not saved');
+    await page.getByLabel('Verbosity').selectOption('full');
+    await page.getByLabel('Profile name').fill('Commute');
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    expect(await probe.lastSaid(page)).toBe('Saved as Commute.');
+    await expect(summary(page)).toContainText('Commute');
+    await expect(page).toHaveURL(/profile=Commute/);
+    // A change is shown, and the address stops naming the profile.
+    await page.getByLabel('Verbosity').selectOption('brief');
+    await expect(summary(page)).toContainText('Commute, changed');
+    await expect(page).not.toHaveURL(/profile=/);
+    // Switch back from the command menu.
+    await row(page, 'Profiles').click();
+    await row(page, 'Use Commute').click();
+    await expect(page.getByLabel('Verbosity')).toHaveValue('full');
+    await expect(summary(page)).not.toContainText('changed');
+    // The profile is kept in this browser.
+    await page.goto('/modes/reading-order/stage?scenario=starter&map=off');
+    await expect(page.getByTestId('stage')).toHaveAttribute('data-ready', 'true');
+    await expect(page.getByLabel('Verbosity')).toHaveValue('standard');
+    await row(page, 'Profiles').click();
+    await row(page, 'Use Commute').click();
+    await expect(page.getByLabel('Verbosity')).toHaveValue('full');
+    await expectNoViolations(page);
+  });
+
+  test('a profile saved in another mode opens that mode with its settings', async ({ page }) => {
+    await openStage(page, 'arrow-picker', {
+      input: 'switch2',
+      query: { pin: 'where', order: 'snake' },
+    });
+    await row(page, 'Profiles').click();
+    await row(page, 'Save these settings as a new profile').click();
+    expect(await probe.lastSaid(page)).toBe('Saved as Profile 1.');
+    await openStage(page, 'reading-order');
+    await row(page, 'Profiles').click();
+    await expect(row(page, 'Use Profile 1')).toContainText('Arrow picker');
+    await row(page, 'Use Profile 1').click();
+    await expect(page).toHaveURL(/\/modes\/arrow-picker\/stage\?/);
+    await expect(page.getByTestId('stage')).toHaveAttribute('data-ready', 'true');
+    await expect(page.getByLabel('Simulate my input')).toHaveValue('switch2');
+    await expect(page).toHaveURL(/order=snake/);
+    await expect(summary(page)).toContainText('Profile 1');
+    await expect(page.getByTestId('menu').locator('.pinned')).toContainText('Where am I');
+  });
+
+  test('a shared link sets everything up in a browser that has no saved profiles', async ({
+    page,
+    browser,
+  }) => {
+    await openStage(page, 'arrow-picker', {
+      input: 'switch1',
+      query: { scan: '6000', cursor: 'large' },
+    });
+    await page.getByLabel('Profile name').fill('Shared');
+    await page.getByRole('button', { name: 'Save profile' }).click();
+    await expect(page).toHaveURL(/profile=Shared/);
+    const link = page.url();
+    // The share item hands out the same address.
+    await row(page, 'Profiles').click();
+    await row(page, 'Copy a link to these settings').click();
+    expect(await probe.lastSaid(page)).toContain('The link is in the address bar');
+
+    const other = await browser.newContext();
+    const visitor = await other.newPage();
+    await visitor.goto(link);
+    await expect(visitor.getByTestId('stage')).toHaveAttribute('data-ready', 'true');
+    await expect(visitor.getByLabel('Simulate my input')).toHaveValue('switch1');
+    await expect(visitor.getByLabel('Seconds on each item')).toHaveValue('6');
+    await expect(visitor.locator('html')).toHaveAttribute('data-cursor', 'large');
+    await expect(visitor.getByTestId('settings-summary')).toContainText('Shared');
+    expect(await visitor.evaluate(() => localStorage.length)).toBe(0);
+    await other.close();
+  });
+
+  test('with storage blocked the stage still works and the address is the fallback', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'localStorage', {
+        get() {
+          throw new DOMException('The operation is insecure.', 'SecurityError');
+        },
+      });
+    });
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await openStage(page, 'reading-order', { query: { order: 'snake' } });
+    await row(page, 'Profiles').click();
+    await row(page, 'Save these settings as a new profile').click();
+    expect(await probe.lastSaid(page)).toContain('This browser did not save the profile.');
+    await expect(page).toHaveURL(/order=snake/);
+    await page.getByTestId('map-host').focus();
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('ArrowRight');
+    expect((await probe.lastResult(page))?.kind).toBe('cell');
+    expect(errors).toEqual([]);
   });
 });
 
