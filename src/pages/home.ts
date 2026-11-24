@@ -56,7 +56,7 @@ export function renderHome(root: HTMLElement): void {
   const modes = MODE_IDS.map((id) => createMode(id)!);
   renderPage(
     root,
-    { title: 'Overview', current: '/' },
+    { title: 'Overview', current: 'overview' },
     h('h1', {}, 'Accessible Map Navigation Lab'),
     h(
       'p',
@@ -76,7 +76,7 @@ export function renderHome(root: HTMLElement): void {
       modes.map((mode) =>
         h(
           'li',
-          {},
+          { class: 'card' },
           h('h3', {}, h('a', { href: modeUrl(mode.id, DEFAULT_SCENARIO) }, mode.label)),
           h('p', {}, mode.summary),
           h(

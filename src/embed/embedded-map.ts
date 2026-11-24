@@ -7,6 +7,7 @@ import { attribution } from '../pages/attribution';
 import { h } from '../pages/dom';
 import type { Settings } from '../session/settings';
 import { createLab } from '../stage/lab';
+import { saidCard } from '../stage/widgets';
 
 export interface EmbeddedMapOptions {
   mode: Mode;
@@ -38,7 +39,8 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
     },
     mapView,
   );
-  const caption = h('p', { class: 'caption', 'aria-hidden': 'true', 'data-testid': 'caption' });
+  const said = saidCard();
+  const caption = said.caption;
   const hintText = h('p', { class: 'embed-hint', id: hintId }, hint);
   const dataNote = h('div', { class: 'embed-data' }, h('p', {}, 'Loading the data.'));
   const wrapper = h(
@@ -47,7 +49,7 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
     h('a', { class: 'skip-link skip-inline', href: '#' + afterId }, 'Skip past the map'),
     host,
     hintText,
-    caption,
+    said.card,
     dataNote,
     h('span', { id: afterId, tabindex: '-1', class: 'after-map' }),
   );

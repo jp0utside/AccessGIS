@@ -5,10 +5,12 @@ import type { InputProfileId } from '../commands/types';
 import { PROFILES } from '../input/profiles';
 import type { Mode } from '../modes/types';
 import { attribution } from '../pages/attribution';
-import { h, modeUrl } from '../pages/dom';
-import { SITE_NAME } from '../pages/layout';
+import { scenarioDef } from '../data/catalog';
+import { h, modeSelector, modeUrl, stageUrl } from '../pages/dom';
+import { SITE_NAME, modeChoices } from '../pages/layout';
 import { VERBOSITIES, settingsFromQuery, type Settings, type Verbosity } from '../session/settings';
 import { createLab } from './lab';
+import { menuCard, saidCard, settingsSummary, type MenuItemView } from './widgets';
 
 export async function renderStage(
   root: HTMLElement,
@@ -17,7 +19,14 @@ export async function renderStage(
 ): Promise<void> {
   document.title = mode.label + ' test stage | ' + SITE_NAME;
   const scenarioId = params.get('scenario');
-  const backUrl = modeUrl(mode.id, scenarioId ?? 'starter');
+  const scenario = scenarioDef(scenarioId);
+  const backUrl = modeUrl(mode.id, scenario.id);
+  /** The stage settings as they are in the address bar now, without the scenario. */
+  const stageQuery = (): URLSearchParams => {
+    const query = new URLSearchParams(location.search);
+    query.delete('scenario');
+    return query;
+  };
   const initial = settingsFromQuery(params);
 
   const inputSelect = h(
@@ -38,9 +47,12 @@ export async function renderStage(
     mapView,
     h('p', { class: 'screen-off-note' }, 'The screen is off. The map is hidden.'),
   );
-  const caption = h('p', { class: 'caption', 'aria-hidden': 'true', 'data-testid': 'caption' });
+  const said = saidCard();
+  const caption = said.caption;
   const status = h('p', { class: 'stage-status' }, 'Loading the data.');
-  const foot = h('div', { class: 'stage-foot' }, caption, status);
+  const menu = menuCard((id) => runMenuItem(id));
+  const summary = settingsSummary();
+  let runMenuItem: (id: string) => void = () => undefined;
 
   const stage = h(
     'main',
@@ -49,23 +61,37 @@ export async function renderStage(
       'div',
       { class: 'stage-bar' },
       h('h1', {}, mode.label + ' test stage'),
+      modeSelector(modeChoices(), mode.id, (id) =>
+        stageUrl(id, scenario.id, Object.fromEntries(stageQuery())),
+      ),
+      h('span', { class: 'spacer' }),
       h(
-        'div',
-        { class: 'stage-controls', role: 'group', 'aria-label': 'Stage controls' },
-        h('label', { for: 'stage-input' }, 'Simulate my input'),
-        inputSelect,
-        h('label', { for: 'stage-verbosity' }, 'Verbosity'),
-        verbositySelect,
-        h('label', { class: 'check' }, screenOff, ' Screen off'),
-        h(
-          'a',
-          { class: 'button', href: backUrl, 'data-testid': 'leave-stage' },
-          'Leave the stage (Escape)',
-        ),
+        'span',
+        { class: 'scenario' },
+        'Scenario ',
+        h('span', { class: 'chip' }, scenario.label.split(':')[0]!),
+      ),
+      h(
+        'a',
+        { class: 'button small', href: backUrl, 'data-testid': 'leave-stage' },
+        'Leave the stage (Escape)',
       ),
     ),
-    host,
-    foot,
+    h(
+      'div',
+      { class: 'stage-controls', role: 'group', 'aria-label': 'Stage controls' },
+      h('label', { for: 'stage-input' }, 'Simulate my input'),
+      inputSelect,
+      h('label', { for: 'stage-verbosity' }, 'Verbosity'),
+      verbositySelect,
+      h('label', { class: 'check' }, screenOff, ' Screen off'),
+    ),
+    h(
+      'div',
+      { class: 'stage-body' },
+      h('section', { class: 'stage-main', 'aria-label': 'Map stage' }, host, said.card, status),
+      h('div', { class: 'stage-side' }, menu.card, summary.box),
+    ),
   );
   root.replaceChildren(stage);
 
@@ -104,7 +130,30 @@ export async function renderStage(
     caption.textContent = a.text;
   });
 
+  // Until the full command menu arrives, the card offers the commands every mode already has.
+  const items: (MenuItemView & { run(): void })[] = [
+    { id: 'describe', label: 'Describe', run: () => ctx.registry.run('info.describe') },
+    { id: 'where', label: 'Where am I', run: () => ctx.registry.run('info.whereAmI') },
+    { id: 'layer', label: 'Change layer', run: () => ctx.registry.run('layer.next') },
+    { id: 'help', label: 'Help', run: () => ctx.registry.run('mode.help') },
+    { id: 'leave', label: 'Leave the stage', run: leave },
+  ];
+  runMenuItem = (id) => items.find((item) => item.id === id)?.run();
+  menu.render({
+    title: 'Command menu',
+    hint: '',
+    open: true,
+    pinned: [],
+    items,
+    scannedId: null,
+  });
+
   const apply = (settings: Settings): void => {
+    summary.render([
+      { term: 'Input', value: PROFILES.find((p) => p.id === settings.profile)!.label },
+      { term: 'Speech', value: VERBOSITIES.find((v) => v.id === settings.verbosity)!.label },
+      { term: 'Profile', value: 'Not saved' },
+    ]);
     inputSelect.value = settings.profile;
     verbositySelect.value = settings.verbosity;
     screenOff.checked = settings.screenOff;
