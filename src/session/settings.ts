@@ -19,6 +19,24 @@ export const ORDER_LABELS: Record<OrderKind, string> = {
 
 export type CursorSize = 'standard' | 'large';
 
+/** The list mode: what is shown. */
+export const LIST_VIEWS = ['both', 'list', 'map'] as const;
+export type ListViewKind = (typeof LIST_VIEWS)[number];
+export const LIST_VIEW_LABELS: Record<ListViewKind, string> = {
+  both: 'List and map',
+  list: 'List only',
+  map: 'Map only',
+};
+
+/** The list mode: what the group headers are. */
+export const LIST_GROUPS = ['zone', 'cell', 'none'] as const;
+export type ListGroups = (typeof LIST_GROUPS)[number];
+export const LIST_GROUP_LABELS: Record<ListGroups, string> = {
+  zone: 'By city or district',
+  cell: 'By cell',
+  none: 'None',
+};
+
 /** Commands a press pattern can be mapped to. */
 export const PATTERN_COMMANDS = [
   'menu.open',
@@ -58,6 +76,10 @@ export interface Settings {
    * steps, compass groups first. 0 is never; 1 is in effect always.
    */
   arrowGroupOver: number;
+  /** List mode: show the list beside the map, the list alone, or the map alone. */
+  listView: ListViewKind;
+  /** List mode: group headers by containing zone, by grid cell, or none. */
+  listGroups: ListGroups;
   /** Ids of command menu items pinned to the top, in the order they were pinned. */
   pinned: string[];
   /** Ignore a press that starts within this many milliseconds of the last one. 0 is off. */
@@ -83,6 +105,8 @@ export const DEFAULT_SETTINGS: Settings = {
   scanMs: 1500,
   cursor: 'standard',
   arrowGroupOver: 8,
+  listView: 'both',
+  listGroups: 'zone',
   pinned: [],
   // Input timing is all off by default.
   debounceMs: 0,
@@ -135,6 +159,8 @@ export function sanitizeSettings(input: Partial<Record<keyof Settings, unknown>>
     scanMs: Math.round(num('scanMs', d.scanMs)),
     cursor: oneOf(input.cursor, ['standard', 'large'] as const, d.cursor),
     arrowGroupOver: Math.round(num('arrowGroupOver', d.arrowGroupOver)),
+    listView: oneOf(input.listView, LIST_VIEWS, d.listView),
+    listGroups: oneOf(input.listGroups, LIST_GROUPS, d.listGroups),
     pinned: Array.isArray(input.pinned)
       ? [...new Set(input.pinned.filter((p): p is string => typeof p === 'string' && p !== ''))]
       : [],
@@ -187,6 +213,8 @@ const PARAMS: Record<keyof Settings, string> = {
   scanMs: 'scan',
   cursor: 'cursor',
   arrowGroupOver: 'group',
+  listView: 'view',
+  listGroups: 'headers',
   pinned: 'pin',
   debounceMs: 'debounce',
   holdMs: 'hold',

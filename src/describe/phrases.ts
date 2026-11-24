@@ -359,6 +359,7 @@ const BLOCKED_TEXT: Record<BlockedReason, string> = {
   'no-parent': 'This place is not inside a larger zone here.',
   'no-child-layer': 'Nothing is inside the places of this layer here.',
   'no-children': 'Nothing is inside this place.',
+  'no-groups': 'This list has no headers to jump between.',
 };
 
 type Blocked = Extract<CommandResult, { kind: 'blocked' }>;
@@ -381,6 +382,42 @@ export function blockedText(result: Blocked): string {
     return 'Nothing is inside the ' + result.noun.many + ' here.';
   }
   return BLOCKED_TEXT[result.reason];
+}
+
+/**
+ * One line of the list mode: the name, where it is, and how it lies from the item before it.
+ * "Belmont Library, Belmont, 1.2 miles south of the previous"
+ * Every part is a fact passed in: the place name comes from context.json and the step from
+ * order.json. The first item of a list has no step.
+ */
+export function listItemText(
+  label: string,
+  place: string | null,
+  fromPrevious: { distanceM: number; bearingDeg: number } | null,
+): string {
+  const parts = [label];
+  if (place) parts.push(place);
+  if (fromPrevious) {
+    parts.push(
+      fromPrevious.distanceM < 1
+        ? 'at the same spot as the previous'
+        : distanceText(fromPrevious.distanceM) +
+            ' ' +
+            directionWord(bearingDirection(fromPrevious.bearingDeg)) +
+            ' of the previous',
+    );
+  }
+  return parts.join(', ');
+}
+
+const LIST_VIEW_TEXT = {
+  both: 'List and map.',
+  list: 'List only. The map is hidden.',
+  map: 'Map only. The list is hidden.',
+} as const;
+
+export function listViewText(view: keyof typeof LIST_VIEW_TEXT, focusLabel: string | null): string {
+  return LIST_VIEW_TEXT[view] + (focusLabel ? ' Still on ' + focusLabel + '.' : '');
 }
 
 type Level = Extract<CommandResult, { kind: 'level' }>;

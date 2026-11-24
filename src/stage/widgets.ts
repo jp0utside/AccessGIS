@@ -2,7 +2,7 @@
 // and the settings summary. Shared by the stage and the embedded map.
 
 import type { MenuFacts } from '../commands/types';
-import type { InfoPanel, Mode } from '../modes/types';
+import type { InfoPanel, ListView, Mode } from '../modes/types';
 import type { Settings } from '../session/settings';
 import { h } from '../pages/dom';
 
@@ -164,6 +164,89 @@ export function detailsPanel(): { card: HTMLElement; panel: InfoPanel } {
               )
             : '',
         );
+      },
+    },
+  };
+}
+
+/**
+ * The list of the list mode (docs/DESIGN.md section 5.4). It is ordinary page content: a
+ * heading per group and numbered items, so a screen reader can read it by itself, outside the
+ * map's application region. The current item is marked with the focus standard and
+ * aria-current. A click on a line goes to that item; the keyboard does the same through the
+ * mode's commands.
+ *
+ * `frame` is the element around the list and the map: it gets `data-list-view`, which the
+ * style sheet uses to show the list, the map or both.
+ */
+export function listCard(
+  frame: HTMLElement,
+  onPick: (id: number) => void,
+): { card: HTMLElement; view: ListView } {
+  const title = h('h2', { class: 'list-title' });
+  // The scrolling part can take focus, so it can be scrolled with the keyboard.
+  const body = h('div', {
+    class: 'list-body',
+    tabindex: '0',
+    role: 'group',
+    'aria-label': 'List items',
+  });
+  const card = h(
+    'section',
+    { class: 'card list-card', 'aria-label': 'List', 'data-testid': 'list', hidden: true },
+    title,
+    body,
+  );
+  let lines = new Map<number, HTMLElement>();
+  let current: HTMLElement | null = null;
+  body.addEventListener('click', (event) => {
+    const line = (event.target as HTMLElement).closest<HTMLElement>('li[data-id]');
+    if (line) onPick(Number(line.dataset.id));
+  });
+  return {
+    card,
+    view: {
+      show(content) {
+        lines = new Map();
+        current = null;
+        if (!content) {
+          card.hidden = true;
+          body.replaceChildren();
+          return;
+        }
+        card.hidden = false;
+        title.textContent = content.title;
+        const parts: HTMLElement[] = [];
+        for (const group of content.groups) {
+          if (group.header) parts.push(h('h3', {}, group.header));
+          const list = h('ol', { start: group.start });
+          for (const item of group.items) {
+            const line = h('li', { 'data-id': item.id }, item.text);
+            lines.set(item.id, line);
+            list.append(line);
+          }
+          parts.push(list);
+        }
+        body.replaceChildren(...parts);
+      },
+      setCurrent(id) {
+        if (current) {
+          current.classList.remove('is-scanned');
+          current.removeAttribute('aria-current');
+        }
+        current = id === null ? null : (lines.get(id) ?? null);
+        if (!current) return;
+        current.classList.add('is-scanned');
+        current.setAttribute('aria-current', 'true');
+        // Keep the current item in the middle of the list, with its neighbors above and
+        // below. Only the list scrolls: the page around it stays where it is.
+        const line = current.getBoundingClientRect();
+        const frame = body.getBoundingClientRect();
+        body.scrollTop += line.top - frame.top - (body.clientHeight - line.height) / 2;
+      },
+      setView(view) {
+        if (view) frame.dataset.listView = view;
+        else delete frame.dataset.listView;
       },
     },
   };

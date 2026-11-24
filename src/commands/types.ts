@@ -56,6 +56,12 @@ export const EXTENSION_COMMANDS = [
   'region.open',
   'region.scan',
   'region.act',
+  // list
+  'list.nextGroup',
+  'list.prevGroup',
+  'list.first',
+  'list.last',
+  'list.view',
 ] as const;
 
 export type CoreCommandId = (typeof CORE_COMMANDS)[number];
@@ -157,7 +163,9 @@ export type BlockedReason =
   | 'no-parent-layer'
   | 'no-parent'
   | 'no-child-layer'
-  | 'no-children';
+  | 'no-children'
+  // The list mode.
+  | 'no-groups';
 
 interface Base {
   command: CommandId;
@@ -316,7 +324,9 @@ export type CommandResult =
       /** Extra text for the action, already phrased by the menu from its own facts. */
       note?: string;
     })
-  | (Base & { kind: 'scan'; action: 'paused' | 'resumed' | 'speed'; scanMs: number });
+  | (Base & { kind: 'scan'; action: 'paused' | 'resumed' | 'speed'; scanMs: number })
+  // The list mode: what is shown changed (the list, the map, or both).
+  | (Base & { kind: 'listView'; view: 'both' | 'list' | 'map'; focus: FeatureFacts | null });
 
 export type ResultKind = CommandResult['kind'];
 

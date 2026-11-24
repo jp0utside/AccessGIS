@@ -11,7 +11,14 @@ import { NullSurface, type MapSurface } from '../map/surface';
 import { MenuController } from '../menu/menu';
 import { createMode } from '../modes';
 import { ModeManager } from '../modes/manager';
-import { NULL_PANEL, type InfoPanel, type Mode, type ModeContext } from '../modes/types';
+import {
+  NULL_LIST,
+  NULL_PANEL,
+  type InfoPanel,
+  type ListView,
+  type Mode,
+  type ModeContext,
+} from '../modes/types';
 import { Session } from '../session/session';
 import { setUpProfiles, type ProfileSession } from '../session/profile-menu';
 import { ProfileStore, profileUrl, type Profile } from '../session/profiles';
@@ -36,6 +43,8 @@ export interface LabOptions {
   embedded: boolean;
   /** The details panel beside the map. */
   panel?: InfoPanel;
+  /** The list beside the map, for the list mode. */
+  list?: ListView;
   settings: Partial<Settings>;
   /** The scenario and mode ids of this page, for profile links. */
   modeId: string;
@@ -101,6 +110,7 @@ export async function createLab(options: LabOptions): Promise<Lab> {
     surface,
     menu,
     panel: options.panel ?? NULL_PANEL,
+    list: options.list ?? NULL_LIST,
     settings,
     host: options.host,
     embedded: options.embedded,

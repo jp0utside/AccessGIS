@@ -11,7 +11,7 @@ import type { ScenarioData } from '../../src/data/types';
 import { RecordingSurface } from '../../src/map/surface';
 import { MenuController } from '../../src/menu/menu';
 import { ModeManager } from '../../src/modes/manager';
-import type { Mode, ModeContext, PanelContent } from '../../src/modes/types';
+import type { ListContent, Mode, ModeContext, PanelContent } from '../../src/modes/types';
 import { Session } from '../../src/session/session';
 import { SettingsStore, type Settings } from '../../src/session/settings';
 
@@ -31,6 +31,8 @@ export interface Harness {
   surface: RecordingSurface;
   /** What the details panel was last asked to show. */
   panel: { content: PanelContent | null };
+  /** What the list beside the map was last asked to show (the list mode). */
+  list: { content: ListContent | null; current: number | null; view: string | null };
   manager: ModeManager;
   host: HTMLElement;
   left: Mode[];
@@ -74,6 +76,7 @@ export async function makeHarness(
   const surface = new RecordingSurface();
   const removeCore = registerCoreCommands(registry, session);
   const panel: Harness['panel'] = { content: null };
+  const list: Harness['list'] = { content: null, current: null, view: null };
   const store = new SettingsStore(settings);
   const menu = new MenuController({ session, settings: store, registry, embedded: false });
   const ctx: ModeContext = {
@@ -83,6 +86,11 @@ export async function makeHarness(
     surface,
     menu,
     panel: { show: (content) => void (panel.content = content) },
+    list: {
+      show: (content) => void (list.content = content),
+      setCurrent: (id) => void (list.current = id),
+      setView: (view) => void (list.view = view),
+    },
     settings: store,
     host,
     embedded: false,
@@ -94,6 +102,7 @@ export async function makeHarness(
     ctx,
     surface,
     panel,
+    list,
     manager,
     host,
     left,
@@ -181,6 +190,8 @@ export async function expectCleanTeardown(make: () => Mode): Promise<void> {
   for (const el of h.ctx.announcer.elements) expect(el.textContent).toBe('');
   // The details panel is empty again, and the command menu is closed.
   expect(h.panel.content).toBeNull();
+  // The list beside the map is empty, and the page shows the map as usual.
+  expect(h.list).toEqual({ content: null, current: null, view: null });
   expect(h.ctx.menu.isOpen).toBe(false);
   // The host is as it was, and nothing was left in the page.
   expect(h.host.getAttributeNames().sort().join(',')).toBe(attrsBefore);

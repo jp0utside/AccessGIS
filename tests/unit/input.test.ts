@@ -867,7 +867,7 @@ describe('command menu', () => {
     await atBelmont();
     h.press('s');
     expect(lastEntry().command).toBe('mode.settings');
-    expect(h.lastSaid()).toBe('Settings. Back. 1 of 12.');
+    expect(h.lastSaid()).toBe('Settings. Back. 1 of 14.');
     const before = h.ctx.settings.get();
     const rows: [string, keyof Settings, string][] = [
       ['verbosity', 'verbosity', 'Speech: Full.'],
@@ -876,6 +876,8 @@ describe('command menu', () => {
       ['jump', 'jumpShare', 'Zoom out for moves longer than: 75% of the view.'],
       ['cursor', 'cursor', 'Cursor size: Large.'],
       ['arrow-groups', 'arrowGroupOver', 'Arrows in two steps, by direction: Over 12 arrows.'],
+      ['list-view', 'listView', 'List mode shows: List only.'],
+      ['list-groups', 'listGroups', 'List headers: By cell.'],
       ['screen', 'screenOff', 'Screen: Off.'],
       ['scan-speed', 'scanMs', 'Time on each item: 2 seconds.'],
     ];

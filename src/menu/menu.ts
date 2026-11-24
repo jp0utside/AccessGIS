@@ -19,6 +19,10 @@ import { PROFILES } from '../input/profiles';
 import { timingIsOn } from '../input/timing';
 import type { Session } from '../session/session';
 import {
+  LIST_GROUPS,
+  LIST_GROUP_LABELS,
+  LIST_VIEWS,
+  LIST_VIEW_LABELS,
   ORDER_LABELS,
   PATTERN_COMMANDS,
   PATTERN_COMMAND_LABELS,
@@ -340,6 +344,18 @@ export class MenuController {
         label: 'Arrows in two steps, by direction',
         value: arrowGroupLabel(s.arrowGroupOver),
         act: set({ arrowGroupOver: nextOption(ARROW_GROUP_OVER, s.arrowGroupOver) }),
+      },
+      {
+        id: 'list-view',
+        label: 'List mode shows',
+        value: LIST_VIEW_LABELS[s.listView],
+        act: set({ listView: nextOption(LIST_VIEWS, s.listView) }),
+      },
+      {
+        id: 'list-groups',
+        label: 'List headers',
+        value: LIST_GROUP_LABELS[s.listGroups],
+        act: set({ listGroups: nextOption(LIST_GROUPS, s.listGroups) }),
       },
       {
         id: 'screen',

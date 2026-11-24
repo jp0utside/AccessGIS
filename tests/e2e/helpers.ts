@@ -5,7 +5,7 @@ import path from 'node:path';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import type { IndexFile, NeighborsFile, OrderFile } from '../../src/data/types';
 
-export const MODES = ['focus-region', 'reading-order', 'arrow-picker'] as const;
+export const MODES = ['focus-region', 'reading-order', 'arrow-picker', 'list'] as const;
 export const PROFILES = ['keyboard', 'switch2', 'switch1'] as const;
 export type ModeId = (typeof MODES)[number];
 export type ProfileId = (typeof PROFILES)[number];

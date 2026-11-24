@@ -7,7 +7,7 @@ import { attribution } from '../pages/attribution';
 import { h } from '../pages/dom';
 import type { Settings } from '../session/settings';
 import { createLab } from '../stage/lab';
-import { detailsPanel, menuCard, menuHint, menuViewOf, saidCard } from '../stage/widgets';
+import { detailsPanel, listCard, menuCard, menuHint, menuViewOf, saidCard } from '../stage/widgets';
 
 export interface EmbeddedMapOptions {
   mode: Mode;
@@ -30,6 +30,15 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
   const idleLabel = mode.label + ' map. Not active.';
 
   const mapView = h('div', { class: 'map-view' });
+  const views = h('div', { class: 'embed-views' });
+  const list = listCard(views, (id) => {
+    if (!lab?.manager.current) return;
+    lab.ctx.registry.run(
+      'focus.jumpTo',
+      { id },
+      { profile: lab.ctx.settings.get().profile, input: 'pointer' },
+    );
+  });
   const host = h(
     'div',
     {
@@ -41,7 +50,9 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
       'data-testid': 'map-host',
     },
     mapView,
+    h('p', { class: 'list-only-note' }, 'The map is hidden. The list is shown.'),
   );
+  views.append(list.card, host);
   const said = saidCard();
   const details = detailsPanel();
   // On a page the command menu only shows while it is open.
@@ -60,7 +71,7 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
     'div',
     { class: 'embed', 'data-testid': 'embedded-map', 'data-active': 'false' },
     h('a', { class: 'skip-link skip-inline', href: '#' + afterId }, 'Skip past the map'),
-    host,
+    views,
     hintText,
     said.card,
     details.card,
@@ -76,6 +87,7 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
     embedded: true,
     modeId: mode.id,
     panel: details.panel,
+    list: list.view,
     settings: options.settings,
     map: options.map,
     layerId: options.layerId,
@@ -144,8 +156,10 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
   host.addEventListener('focusout', (event) => {
     if (!lab?.manager.current) return;
     const next = event.relatedTarget as Node | null;
-    // The command menu card belongs to the map: using it with a pointer does not leave.
-    if (next && (host.contains(next) || menu.card.contains(next))) return;
+    // The command menu card and the list belong to the map: using them with a pointer does
+    // not leave.
+    if (next && (host.contains(next) || menu.card.contains(next) || list.card.contains(next)))
+      return;
     lab.manager.exit();
     wrapper.dataset.active = 'false';
   });

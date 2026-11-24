@@ -769,6 +769,10 @@ code {
   flex-direction: column;
   gap: 14px;
 }
+/* The cards keep their height and the column scrolls; they are never squeezed. */
+.stage-side > * {
+  flex-shrink: 0;
+}
 .stage-map {
   flex: 1;
   min-height: 320px;
@@ -921,4 +925,126 @@ code {
 }
 .session-card [hidden] {
   display: none;
+}
+
+/* The list mode: the list beside the map, the list alone or the map alone
+   (docs/DESIGN.md section 5.4). The frame around both carries data-list-view. */
+.stage-views {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 12px;
+}
+.stage-views > .stage-map {
+  flex: 3 1 0;
+  min-width: 0;
+}
+.embed-views {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.list-card {
+  flex: 2 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+}
+.list-card[hidden] {
+  display: none;
+}
+.list-title {
+  margin: 0;
+  font-size: 18px;
+}
+.list-body {
+  flex: 1;
+  min-height: 8rem;
+  overflow: auto;
+  /* Room for the focus mark of the current item and of the list itself. */
+  padding: 4px;
+}
+/* In a column the card takes the height of its content: a basis of 0 would collapse it. */
+.embed-views > .list-card {
+  flex: none;
+}
+.embed-views .list-body {
+  max-height: 18rem;
+}
+.list-body h3 {
+  margin: 0.9rem 0 0.2rem;
+  font-size: 15px;
+  letter-spacing: 0.02em;
+  border-bottom: 1px solid var(--grid-dot);
+}
+.list-body h3:first-child {
+  margin-top: 0;
+}
+.list-body ol {
+  margin: 0;
+  padding-left: 2.6rem;
+}
+.list-body li {
+  padding: 5px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.list-body li:hover {
+  background: var(--tint);
+}
+/* The current item wears the one focus standard (the same rules as .is-scanned buttons). */
+.list-body li.is-scanned {
+  background: var(--focus);
+  color: var(--focus-text);
+  font-weight: 600;
+  box-shadow:
+    inset 0 -5px 0 var(--focus-text),
+    0 0 0 2px var(--focus-text);
+}
+html[data-cursor='large'] .list-body li.is-scanned {
+  outline: 6px solid var(--focus-text);
+  outline-offset: 4px;
+}
+.list-only-note {
+  display: none;
+}
+/* List only: the map is not drawn, and the map's frame shrinks to a note. It stays in the
+   page because it is the element that holds keyboard focus. */
+[data-list-view='list'] .map-view {
+  display: none;
+}
+[data-list-view='list'] > .stage-map,
+[data-list-view='list'] > .embed-host {
+  flex: 0 0 auto;
+  min-height: 0;
+  height: auto;
+}
+[data-list-view='list'] .list-only-note {
+  display: block;
+  margin: 0;
+  padding: 10px 14px;
+}
+[data-list-view='list'] > .list-card {
+  flex: 1 1 auto;
+}
+.stage-views[data-list-view='list'] {
+  flex-direction: column;
+}
+/* Map only: the list is not shown. It is still built, so switching back keeps your place. */
+[data-list-view='map'] > .list-card {
+  display: none;
+}
+@media (max-width: 899px) {
+  .stage-views {
+    flex-direction: column;
+  }
+  .stage-views > .list-card {
+    flex: none;
+  }
+  .stage-views .list-body {
+    max-height: 16rem;
+  }
 }

@@ -35,13 +35,14 @@ A command says what happens. A mode chooses which commands it exposes, their bin
 | Menu | `menu.open(page)`, `menu.close`, `menu.next`, `menu.prev`, `menu.select(itemId)`, `menu.pin(itemId)` | Open and work the command menu (section 2.1) |
 | Scan | `scan.toggle`, `scan.speed(delta)` | Pause or resume one-switch auto-scan; make it faster or slower |
 
-### Extensions for the three modes
+### Extensions for the modes
 
 | Mode | Extension commands |
 | --- | --- |
 | `reading-order` | `cell.next`, `cell.prev`, `cell.enter`, `cell.exit` |
 | `arrow-picker` | `arrow.next`, `arrow.prev`, `arrow.go` |
 | `focus-region` | `region.move(direction)`, `region.resize(delta)`, `region.open`, `region.scan`, `region.act` |
+| `list` (M3) | `list.nextGroup`, `list.prevGroup`, `list.first`, `list.last`, `list.view` |
 
 `region.scan` and `region.act` let the baseline be used with switches: `region.scan` steps through a short list of actions (move north, east, south, west, bigger, smaller, list, next result, command menu) and `region.act` does the one just heard.
 
@@ -112,6 +113,7 @@ interface ModeContext {
   announcer: Announcer;
   surface: MapSurface;              // the visible map, or a stand-in
   panel: InfoPanel;                 // (M2) the details panel beside the map
+  list?: ListView;                  // (M3) the list beside the map, for the list mode
   menu: MenuController;             // (M2) the command menu
   settings: SettingsStore;          // every stage setting (section 11)
   host: HTMLElement;                // the element that holds focus while the mode runs
@@ -140,7 +142,7 @@ Rules that go with it:
 - Every mode includes `menuBindings()` in its bindings. While the menu is open only bindings with `when: 'menu'` act; while it is closed only the others do.
 - The help text and the key tables on the explainer page are built from the bindings, so they cannot drift from what the keys do.
 - The map is reached only through `MapSurface` (`src/map/surface.ts`). The real surface loads the ArcGIS SDK on demand. If the map cannot load, the mode still works by announcement. Milestone 2 added `arrows()` (the arrow picker's arrows), a `travel` argument to `fit()` and `setMotion()` (movement sensitivity, section 5.2), and a `cursor` argument to `outline()`.
-- A mode never creates page elements. What it wants shown in text beside the map goes through `ctx.panel.show()`; the page owns the element.
+- A mode never creates page elements. What it wants shown in text beside the map goes through `ctx.panel.show()`; the page owns the element. The list mode's list goes through `ctx.list` in the same way (section 5.4).
 
 Input profiles (`src/input/profiles.ts`):
 
@@ -209,7 +211,7 @@ Descriptions come later, generated offline from these facts.
 - **Decoration is written per scenario** (`decorationDir`). A layer's files are in `public/data/<layer>/` for the first scenario that lists it, and in `public/data/<layer>/in-<scenario>/` for a later scenario that uses the same layer. The snapshot (`features.geojson`, `meta.json`) is always in the layer's own folder. This did not move any Milestone 2 file. `npx tsx scripts/decorate.ts <scenario>` decorates one scenario; the script prints the time and the size of the files per layer, and warns about any file over 3 MB.
 - **Label points are strictly inside their area.** Milestone 1 used the center of mass, and when that fell outside the area (an L shape, a ring around a bay) fell back to Turf's `pointOnFeature`, which returns a vertex on the border. A label point on the border makes "which zone holds this" a coin toss, and two block groups were put in the wrong census tract. The fallback is now `widestInsidePoint`: horizontal lines are laid across the largest part of the area at seven heights, and the point is the middle of the widest stretch of the area any of them crosses. This moved the label points of 3 zip code areas (94014, 94025, 94402) and 13 block groups. "Zip 94014, Daly City" is now in Daly City; before, it was in San Bruno Mountain Park. A test checks every area's label point, and another checks every block group's tract against its census id.
 
-## 5. The three modes
+## 5. The modes
 
 ### 5.1 `focus-region` (baseline)
 
@@ -262,13 +264,28 @@ Replaces Milestone 1's `direction`, which jumped to the nearest feature in a com
   - The mode added no command: `arrow.next`, `arrow.prev` and `arrow.go` do both steps. There is one new result kind, `arrowGroup`, and `candidate` results carry `group` in step 2.
   - For the unincorporated area with 25 neighbors the scan goes from up to 25 stops to at most 6 directions and then at most 8 arrows. In the benchmark's polygon task this takes two switches from 23 presses to 17, and one switch from 33 seconds to 22.5 seconds at the cost of one more press (`docs/benchmark.md`).
 
+### 5.4 `list` (Milestone 3)
+
+List flattening: the features of a layer as one list, beside the map or alone. A plain list of the same data fails the equivalence criteria, because it throws away where things are. This list keeps that in words.
+
+- **Structure:** the layer's features in the order chosen in the settings (reading order, snake or Hilbert, section 4). The list never has its own order, so every step in it is a step the build step has measured.
+- **What an item carries:** its name, its containing city (or district, where there is no city), and the distance and direction from the item before it: "Belmont Library, Belmont, 1.2 miles south of the previous". The name is from `index.json`, the city or district from `context.json`, and the step from `order.json` (`sequences.<order>.next`). `listItemText` only joins the facts it is given. The first item has no step.
+- **Headers** are a setting (`listGroups`): by city or district (the default), by grid cell, or none. Under a city header the city is not repeated on each line. The list keeps the layer's order, so a city can come up more than once; the later headers read "San Mateo, continued". Regrouping all of a city's items together would give steps that were never measured. A layer where no feature has a city or district (the nested scenario) gets cell headers. Cell headers read "Cell 4 of 10: Redwood City and Belmont".
+- **Navigation:** `focus.next` and `focus.prev` step item by item and wrap, saying "End of the list. Back to the start." `list.nextGroup` and `list.prevGroup` jump to the first item under the next or previous header; from the middle of a group, back goes to that group's first item, as headings do. `list.first` and `list.last` go to the ends. `focus.jumpTo` goes to a line that was clicked.
+- **What a step says:** the header and the size of its group when the header changed ("Belmont, 1 library."), then the item's line, then its number ("23 of 34."). Names only at the brief level; the nearest named place is added at the full level.
+- **The list is real page content.** The mode says what the list holds through `ctx.list` (`ListView` in `src/modes/types.ts`: `show`, `setCurrent`, `setView`); the stage and the embedded map own the elements (`listCard` in `src/stage/widgets.ts`). It is a heading per group and numbered `ol` items, outside the map's application region, so a screen reader can read it by itself with its own heading and list commands. The current item has `aria-current` and wears the focus standard. A click on a line is `focus.jumpTo` with the input `pointer`. The scrolling part of the list can take focus, so it can be scrolled with the keyboard; keys typed there do not drive the map.
+- **List, map or both** is a setting (`listView`), and `list.view` (V, or "Change what is shown" in the menu) steps through list and map, list only, map only. The focus is kept: the same item is current in the list and marked on the map, and the same keys move it in every view. In "list only" the map is not drawn and its frame shrinks to a note, but stays in the page, because it is the element that holds keyboard focus. In "map only" the list is still built, so switching back keeps the place. The view follows the item's grid cell and the ring around it, with the same movement rules as reading order.
+- **Bindings.** Keyboard: Down or Right for the next item, Up or Left for the previous, Page Down and Page Up for headers, Home and End, Enter to describe, V for the view. Two switches: Space moves on; Enter opens the command menu, which starts with "Next header", "Previous header", "First item" and "Change what is shown". One switch: the scan steps through the items and the switch opens the menu, which also stops the scan on the item.
+- **Embedded:** the list sits above the map on an example page. Using it with a pointer does not leave the map.
+- **Benchmark:** the list is measured in all three orders (`docs/benchmark.md`). The cheapest path is a chain of item steps, header jumps and jumps to the ends.
+
 ## 6. Site structure
 
 - `/`: overview and the narrative pages (problem, equivalence, five layers, strategies, modes, compatibility grid, data types, county takeaways).
 - `/modes/<mode-id>?scenario=<id>`: the explainer for one mode, with a button to open the test stage.
 - `/modes/<mode-id>/stage?scenario=<id>`: the full-screen test stage.
 - `/example-page?mode=<mode-id>`: an example page with an embedded map, labeled "Example page".
-- Mode ids: `reading-order`, `arrow-picker`, `focus-region`. The Milestone 1 ids redirect, with their query string kept: `segmentation` to `reading-order`, `direction` to `arrow-picker` (the explainer, the stage, and `?mode=` on the example page).
+- Mode ids: `reading-order`, `arrow-picker`, `focus-region`, `list` (Milestone 3). The Milestone 1 ids redirect, with their query string kept: `segmentation` to `reading-order`, `direction` to `arrow-picker` (the explainer, the stage, and `?mode=` on the example page).
 - Controls on every stage: "simulate my input" (keyboard, 2 switches, 1 switch), verbosity, "screen off" (hides the map visually, keeps it for assistive technology), and for one switch the seconds on each item and a pause button. Every other setting is in the command menu's Settings page.
 
 ## 7. Scenarios
@@ -305,7 +322,7 @@ Milestone 3 added `nested`: Census Tracts (173) and Census Block Groups (499), l
 - **Map layers are ink only** and differ by shape, never by color: circle, square and triangle markers for the three point layers; short dots, dashes and long dash-dots for the three zone layers. Diamonds are kept for neighbors on offer in the arrow picker. The plain background (no basemap key) is white.
 - **Cursor size** (S6) is a setting: `large` thickens the page focus (6 px outline, 4 px away) and scales the map marks by 1.5.
 - **Details panel.** A card beside the map that shows in text what the map shows in marks. The arrow picker uses it for the preview and for the full information on landing.
-- **Settings in the URL.** Every setting has a parameter and is left out when it is at its default (the input profile and verbosity are always written): `input`, `verbosity`, `screen=off`, `order`, `motion=off`, `jump`, `scan`, `cursor`, `group` (Milestone 3), `pin`, `debounce`, `hold`, `longhold`, `longholddo`, `presses`, `presseswithin`, `pressesdo`, and `profile` for the name of the profile in use. Values are checked on the way in: numbers are clamped and unknown choices are dropped.
+- **Settings in the URL.** Every setting has a parameter and is left out when it is at its default (the input profile and verbosity are always written): `input`, `verbosity`, `screen=off`, `order`, `motion=off`, `jump`, `scan`, `cursor`, `group`, `view` and `headers` (Milestone 3), `pin`, `debounce`, `hold`, `longhold`, `longholddo`, `presses`, `presseswithin`, `pressesdo`, and `profile` for the name of the profile in use. Values are checked on the way in: numbers are clamped and unknown choices are dropped.
 
 ## 9. Known limits after Milestone 2
 
@@ -378,7 +395,7 @@ Press timing is treated as an ability, like sight or reach. A press interpreter 
 
 ### 11.2 One settings object
 
-Every stage setting is one object (`Settings` in `src/session/settings.ts`): input profile, verbosity, screen off, order, map motion, the long-move share, the scan time, cursor size, the limit for two-step arrows (`arrowGroupOver`, Milestone 3), pinned commands, and the seven press timing values. `sanitizeSettings()` makes any input into valid settings (numbers clamped, unknown choices replaced by the default), and it is used for the URL, for stored profiles and for every change.
+Every stage setting is one object (`Settings` in `src/session/settings.ts`): input profile, verbosity, screen off, order, map motion, the long-move share, the scan time, cursor size, the limit for two-step arrows (`arrowGroupOver`, Milestone 3), the list mode's view and headers (`listView`, `listGroups`, Milestone 3), pinned commands, and the seven press timing values. `sanitizeSettings()` makes any input into valid settings (numbers clamped, unknown choices replaced by the default), and it is used for the URL, for stored profiles and for every change.
 
 All of it can be changed from the command menu's Settings and Press timing pages with any input profile. The stage bar keeps quick controls for the input profile, verbosity, screen off and scan speed.
 
@@ -446,4 +463,8 @@ The two focus commands that were in the vocabulary since Milestone 1 are built. 
 - **Modes handle the `level` result** like a change of layer plus a move: reading order rebuilds its cells for the new layer and puts the cell outline on the new place's cell; the arrow picker lands on the new place with its arrows.
 - **A mode's exit now always clears the session's scope** (`startMode`'s stop function), whichever command set it.
 - `focus.back` does not cross levels: it skips history from another layer, as before.
+
+### 12.6 List flattening mode (`list`)
+
+A fourth mode: section 5.4. It ships with the full checklist: its spec, unit tests for its commands and for what each item says (`tests/unit/list.test.ts`), the shared teardown test, a task test for every input profile and its embedded behavior (`tests/e2e/list.spec.ts`), the axe-core runs on its explainer, stage and example page routes, and its rows in the benchmark. The mode contract gained one optional field, `ctx.list`.
 

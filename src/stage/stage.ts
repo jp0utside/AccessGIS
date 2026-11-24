@@ -25,7 +25,15 @@ import { SessionRecorder, taskResultText, watchStage } from '../session/recorder
 import { TaskRunner } from '../session/task-runner';
 import { createLab, startFromQuery } from './lab';
 import { sessionCard } from './session-card';
-import { detailsPanel, menuCard, menuHint, menuViewOf, saidCard, settingsSummary } from './widgets';
+import {
+  detailsPanel,
+  listCard,
+  menuCard,
+  menuHint,
+  menuViewOf,
+  saidCard,
+  settingsSummary,
+} from './widgets';
 
 /** "task=<id>" in the address picks a benchmark task; "record=on" turns recording on. */
 export const TASK_PARAM = 'task';
@@ -90,6 +98,7 @@ export async function renderStage(
     { class: 'stage-map', id: 'stage-map', tabindex: '0', 'data-testid': 'map-host' },
     mapView,
     h('p', { class: 'screen-off-note' }, 'The screen is off. The map is hidden.'),
+    h('p', { class: 'list-only-note' }, 'The map is hidden. The list is shown.'),
   );
   const said = saidCard();
   const caption = said.caption;
@@ -114,6 +123,16 @@ export async function renderStage(
   );
   const details = detailsPanel();
   let runMenuItem: (id: string) => void = () => undefined;
+  // The list mode's list sits beside the map. A click on a line is a command, like a key.
+  const views = h('div', { class: 'stage-views', 'data-testid': 'stage-views' });
+  const list = listCard(views, (id) => {
+    running?.registry.run(
+      'focus.jumpTo',
+      { id },
+      { profile: running.settings.get().profile, input: 'pointer' },
+    );
+  });
+  views.append(list.card, host);
 
   const stage = h(
     'main',
@@ -151,7 +170,7 @@ export async function renderStage(
     h(
       'div',
       { class: 'stage-body' },
-      h('section', { class: 'stage-main', 'aria-label': 'Map stage' }, host, said.card, status),
+      h('section', { class: 'stage-main', 'aria-label': 'Map stage' }, views, said.card, status),
       h(
         'div',
         { class: 'stage-side', 'data-testid': 'stage-side' },
@@ -202,6 +221,7 @@ export async function renderStage(
         location.assign(target.slice(0, target.indexOf('?') + 1) + query.toString());
       },
       panel: details.panel,
+      list: list.view,
       settings: initial,
       map: params.get('map') === 'off' ? 'off' : 'on',
       onLeave: leave,

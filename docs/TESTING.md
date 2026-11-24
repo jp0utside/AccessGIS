@@ -18,6 +18,7 @@ Open the stage from the links below. Each link turns recording on and picks the 
 | Reading order | `/modes/reading-order/stage?scenario=starter&record=on&task=short-hop` | add `&input=switch2` | add `&input=switch1` |
 | Arrow picker | `/modes/arrow-picker/stage?scenario=starter&record=on&task=short-hop` | add `&input=switch2` | add `&input=switch1` |
 | Focus region | `/modes/focus-region/stage?scenario=starter&record=on&task=short-hop` | add `&input=switch2` | add `&input=switch1` |
+| List | `/modes/list/stage?scenario=starter&record=on&task=short-hop` | add `&input=switch2` | add `&input=switch1` |
 
 Then, on the stage:
 
@@ -64,6 +65,16 @@ Press timing (Settings, "Press timing"), if it applies to you:
 
 - Does a long hold of one second open the menu reliably?
 - With "Several presses" on, is the wait before each press acts acceptable? The setting says how long it is.
+
+The list mode:
+
+- With the list and the map both shown, press V for "list only" and "map only". Did you keep your place?
+- Leave the map with Tab and read the list with the screen reader's own heading and list commands. Is it the same list, in the same order, with the same words?
+- Is "1.2 miles south of the previous" enough to picture where an item is? Would you rather hear the direction from a fixed place?
+
+Zones (reading order and arrow picker):
+
+- From a library press U for its city and U again for its district, then I to go back in. Was it clear which level you were on, and how many places were beside you?
 
 Everything:
 

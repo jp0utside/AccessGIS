@@ -366,6 +366,8 @@ describe('input profiles', () => {
       scanMs: 900,
       cursor: 'large',
       arrowGroupOver: 4,
+      listView: 'list',
+      listGroups: 'cell',
       pinned: ['where', 'describe'],
       debounceMs: 250,
       holdMs: 120,

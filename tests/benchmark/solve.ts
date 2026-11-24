@@ -24,6 +24,7 @@ import {
   shiftCenter,
 } from '../../src/modes/focus-region';
 import type { RegionQuery } from '../../src/modes/focus-region/live-query';
+import { createListMode } from '../../src/modes/list';
 import { createReadingOrderMode } from '../../src/modes/reading-order';
 import type { Mode } from '../../src/modes/types';
 import { DEFAULT_SETTINGS, type Settings } from '../../src/session/settings';
@@ -247,6 +248,120 @@ export async function solveReadingOrder(d: Driver): Promise<string> {
   d.seek(() => d.atTarget);
   if (d.profile === 'switch1') d.select();
   return 'menu, back to the cells, to the cell, in, forward';
+}
+
+// ---------------------------------------------------------------------------
+// List
+// ---------------------------------------------------------------------------
+
+type ListAction = 'next' | 'prev' | 'nextGroup' | 'prevGroup' | 'first' | 'last';
+
+const LIST_KEY: Record<ListAction, string> = {
+  next: 'ArrowDown',
+  prev: 'ArrowUp',
+  nextGroup: 'PageDown',
+  prevGroup: 'PageUp',
+  first: 'Home',
+  last: 'End',
+};
+/** With switches the jumps are the first items of the command menu, in this order. */
+const LIST_MENU_PLACE: Partial<Record<ListAction, number>> = {
+  nextGroup: 0,
+  prevGroup: 1,
+  first: 2,
+};
+
+/**
+ * The list is a line of items with headers. From an item the ways on are: the next item, the
+ * previous one (keyboard), the first item under the next or previous header, and the ends of
+ * the list. The cheapest chain of those is taken.
+ */
+export async function solveList(d: Driver): Promise<string> {
+  const groups = d.h.list.content!.groups;
+  const order = groups.flatMap((g) => g.items.map((item) => item.id));
+  const starts = groups.map((g) => g.start - 1);
+  const n = order.length;
+  const groupOf = (i: number): number => starts.findLastIndex((start) => start <= i);
+  const step = (i: number, action: ListAction): number => {
+    const g = groupOf(i);
+    switch (action) {
+      case 'next':
+        return (i + 1) % n;
+      case 'prev':
+        return (i - 1 + n) % n;
+      case 'nextGroup':
+        return starts[(g + 1) % starts.length]!;
+      case 'prevGroup':
+        // From the middle of a group: its own first item. From a first item: the group before.
+        return i === starts[g] ? starts[(g - 1 + starts.length) % starts.length]! : starts[g]!;
+      case 'first':
+        return 0;
+      case 'last':
+        return n - 1;
+    }
+  };
+  const keyboard = d.profile === 'keyboard';
+  // What each action costs: presses, and with one switch the scan steps as well.
+  const cost = (action: ListAction): number => {
+    if (keyboard) return 1;
+    if (action === 'next') return 1;
+    // Open the menu, move to the item, choose it.
+    return 2 + LIST_MENU_PLACE[action]!;
+  };
+  const actions: ListAction[] = keyboard
+    ? ['next', 'prev', 'nextGroup', 'prevGroup', 'first', 'last']
+    : groups.length > 1
+      ? ['next', 'nextGroup', 'prevGroup', 'first']
+      : ['next', 'first'];
+  const from = order.indexOf(d.focusId!);
+  const to = order.indexOf(d.task.target);
+  const best = new Map<number, number>([[from, 0]]);
+  const via = new Map<number, { from: number; action: ListAction }>();
+  const done = new Set<number>();
+  for (;;) {
+    let at = -1;
+    for (const [i, c] of best) if (!done.has(i) && (at === -1 || c < best.get(at)!)) at = i;
+    if (at === -1 || at === to) break;
+    done.add(at);
+    for (const action of actions) {
+      const next = step(at, action);
+      const total = best.get(at)! + cost(action);
+      if (total < (best.get(next) ?? Infinity)) {
+        best.set(next, total);
+        via.set(next, { from: at, action });
+      }
+    }
+  }
+  const path: ListAction[] = [];
+  for (let i = to; i !== from; i = via.get(i)!.from) path.unshift(via.get(i)!.action);
+
+  let at = from;
+  for (const action of path) {
+    at = step(at, action);
+    if (keyboard) d.key(LIST_KEY[action]);
+    else if (action === 'next') d.seek(() => d.focusId === order[at]);
+    else {
+      // The menu opens on its first item; the scan or switch 1 moves down it.
+      d.select();
+      const place = LIST_MENU_PLACE[action]!;
+      d.seek(() => d.h.ctx.menu.facts().index === place);
+      d.select();
+    }
+    if (d.focusId !== order[at]) throw new Error('The list did not go where the plan said.');
+  }
+  // With one switch the scan would carry the focus on, so the last press stops on the item.
+  if (d.profile === 'switch1') d.select();
+  const count = (wanted: ListAction[]): number => path.filter((a) => wanted.includes(a)).length;
+  const jumps = count(['nextGroup', 'prevGroup', 'first', 'last']);
+  const steps = count(['next', 'prev']);
+  return (
+    [
+      jumps ? jumps + (jumps === 1 ? ' jump' : ' jumps') + ' by header or to an end' : '',
+      steps ? steps + (steps === 1 ? ' step' : ' steps') + ' item by item' : '',
+    ]
+      .filter(Boolean)
+      .join(', then ') || 'already there'
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -491,6 +606,14 @@ export const VARIANTS: Variant[] = [
     orders: ['reading', 'snake', 'hilbert'],
     make: () => createReadingOrderMode(),
     solve: solveReadingOrder,
+  },
+  {
+    id: 'list',
+    mode: 'list',
+    label: 'List',
+    orders: ['reading', 'snake', 'hilbert'],
+    make: () => createListMode(),
+    solve: solveList,
   },
   {
     // The default: with switches, a place with more than 8 arrows is scanned in two steps.
