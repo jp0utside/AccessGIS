@@ -73,6 +73,8 @@ export interface LabProbe {
   focus(): { layerId: string; id: number; label: string } | null;
   mode(): string | null;
   mapState(): string;
+  /** The session recording, when the page has a recorder (the stage does). */
+  recording?(): unknown;
 }
 
 declare global {

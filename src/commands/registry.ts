@@ -25,6 +25,7 @@ export class CommandRegistry {
   private readonly listeners = new Set<ResultListener>();
   private readonly entries: LogEntry[] = [];
   private readonly dropped: IgnoredPress[] = [];
+  private readonly ignoredListeners = new Set<(press: IgnoredPress) => void>();
   private seq = 0;
 
   constructor(private readonly now: () => number = () => Date.now()) {}
@@ -99,7 +100,15 @@ export class CommandRegistry {
    * (debounce, or shorter than the hold duration). It keeps the count of presses honest.
    */
   noteIgnored(source: InputSource, reason: IgnoredPress['reason']): void {
-    this.dropped.push({ t: this.now(), source, reason });
+    const press: IgnoredPress = { t: this.now(), source, reason };
+    this.dropped.push(press);
+    for (const listener of [...this.ignoredListeners]) listener(press);
+  }
+
+  /** Hear about every dropped press (the session recorder does). */
+  onIgnored(listener: (press: IgnoredPress) => void): () => void {
+    this.ignoredListeners.add(listener);
+    return () => this.ignoredListeners.delete(listener);
   }
 
   get ignored(): readonly IgnoredPress[] {
@@ -117,7 +126,7 @@ export class CommandRegistry {
   }
 
   listenerCount(): number {
-    return this.listeners.size;
+    return this.listeners.size + this.ignoredListeners.size;
   }
 
   private record(

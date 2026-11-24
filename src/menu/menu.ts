@@ -105,6 +105,7 @@ export class MenuController {
   private readonly listeners = new Set<() => void>();
   private readonly extraPages = new Map<string, MenuPage>();
   private hooks: ModeMenuHooks = {};
+  private sessionItems: () => MenuItemDef[] = () => [];
 
   constructor(private readonly deps: MenuDeps) {}
 
@@ -116,6 +117,15 @@ export class MenuController {
   setModeHooks(hooks: ModeMenuHooks | null): void {
     this.hooks = hooks ?? {};
     if (!hooks) this.reset();
+    this.changed();
+  }
+
+  /**
+   * Items the page adds to the main page for as long as they apply, after Help: for example
+   * "Give up the task" while a benchmark task is running.
+   */
+  setSessionItems(items: (() => MenuItemDef[]) | null): void {
+    this.sessionItems = items ?? (() => []);
     this.changed();
   }
 
@@ -211,6 +221,7 @@ export class MenuController {
           ]
         : []),
       command('help', 'Help', 'mode.help'),
+      ...this.sessionItems().map((item) => ({ ...item, pinnable: true })),
       { id: 'close', label: 'Close the menu', act: { type: 'close' } },
       command('leave', embedded ? 'Leave the map' : 'Leave the stage', 'mode.exit'),
     ];

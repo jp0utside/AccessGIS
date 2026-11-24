@@ -871,3 +871,54 @@ code {
     transition: box-shadow 80ms ease-out;
   }
 }
+
+/* Test session card: recording, the task runner and export (docs/DESIGN.md section 12.3). */
+.session-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 15px;
+}
+.session-card h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.session-card label {
+  color: var(--ink-quiet);
+}
+.session-card p {
+  margin: 0;
+}
+.session-card .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  align-items: center;
+}
+.session-card .field {
+  flex: 1 1 8rem;
+  min-width: 0;
+  margin: 0;
+  width: 100%;
+}
+.session-card textarea.field {
+  min-height: 9rem;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+  resize: vertical;
+}
+.session-card .task-question {
+  font-weight: 600;
+}
+.session-card button[aria-pressed='true'] {
+  background: var(--tint);
+}
+.session-card button:disabled {
+  border-style: dashed;
+  color: var(--ink-quiet);
+  cursor: not-allowed;
+}
+.session-card [hidden] {
+  display: none;
+}
