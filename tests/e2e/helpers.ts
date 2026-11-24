@@ -1,0 +1,158 @@
+// Helpers for the browser tests.
+
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { expect, type Page, type TestInfo } from '@playwright/test';
+import type { IndexFile, NeighborsFile, OrderFile } from '../../src/data/types';
+
+export const MODES = ['focus-region', 'segmentation', 'direction'] as const;
+export const PROFILES = ['keyboard', 'switch2'] as const;
+export type ModeId = (typeof MODES)[number];
+export type ProfileId = (typeof PROFILES)[number];
+
+const DATA_DIR = path.resolve(process.cwd(), 'public/data');
+export const readData = <T>(layer: string, file: string): T =>
+  JSON.parse(readFileSync(path.join(DATA_DIR, layer, file), 'utf8')) as T;
+
+export const libraries = {
+  index: readData<IndexFile>('libraries', 'index.json'),
+  neighbors: readData<NeighborsFile>('libraries', 'neighbors.json'),
+  order: readData<OrderFile>('libraries', 'order.json'),
+};
+
+export const TARGET = 'Belmont Library';
+export const targetFeature = libraries.index.features.find((f) => f.label === TARGET)!;
+
+interface LogEntry {
+  command: string;
+  source: { profile: string; input: string } | null;
+  result: { kind: string; [key: string]: unknown };
+}
+
+export const probe = {
+  log: (page: Page) => page.evaluate(() => window.__lab!.log() as unknown) as Promise<LogEntry[]>,
+  lastResult: async (page: Page) => {
+    const log = await probe.log(page);
+    return log[log.length - 1]?.result ?? null;
+  },
+  inputCount: (page: Page) => page.evaluate(() => window.__lab!.inputCount()),
+  said: (page: Page) => page.evaluate(() => window.__lab!.announcements()),
+  lastSaid: async (page: Page) => {
+    const all = await probe.said(page);
+    return all[all.length - 1] ?? '';
+  },
+  focus: (page: Page) => page.evaluate(() => window.__lab!.focus()),
+  mode: (page: Page) => page.evaluate(() => window.__lab?.mode() ?? null),
+};
+
+export async function openStage(
+  page: Page,
+  mode: ModeId,
+  options: { input?: ProfileId; map?: 'on' | 'off'; verbosity?: string } = {},
+): Promise<void> {
+  const params = new URLSearchParams({ scenario: 'starter', map: options.map ?? 'off' });
+  if (options.input) params.set('input', options.input);
+  if (options.verbosity) params.set('verbosity', options.verbosity);
+  await page.goto('/modes/' + mode + '/stage?' + params.toString());
+  await expect(page.getByTestId('stage')).toHaveAttribute('data-ready', 'true');
+  await expect(page.getByTestId('map-host')).toBeFocused();
+}
+
+/** The keys a profile uses for "move" and "select" in tests. */
+export const SWITCH = { move: 'Space', select: 'Enter' } as const;
+
+/** Counts key presses so the test can compare its count with the command log. */
+export class Presser {
+  count = 0;
+  constructor(private readonly page: Page) {}
+  async press(key: string): Promise<void> {
+    this.count++;
+    await this.page.keyboard.press(key);
+  }
+}
+
+/** Record how many inputs a task took, in the test report and on the console. */
+export async function reportInputs(
+  page: Page,
+  info: TestInfo,
+  task: string,
+  presser: Presser,
+): Promise<number> {
+  const logged = await probe.inputCount(page);
+  expect(logged, 'every key press became exactly one logged command').toBe(presser.count);
+  const line = task + ': ' + logged + ' inputs';
+  info.annotations.push({ type: 'inputs', description: line });
+  console.log('[inputs] ' + info.project.name + ' | ' + line);
+  return logged;
+}
+
+/**
+ * Answer the focus region's live query from the snapshot, so the test does not depend on the
+ * county service being up. The request and response have the service's real shape.
+ */
+export async function mockCountyService(page: Page): Promise<{ requests: URL[] }> {
+  const requests: URL[] = [];
+  await page.route('**/services.arcgis.com/**', async (route) => {
+    const url = new URL(route.request().url());
+    requests.push(url);
+    const [w, s, e, n] = (url.searchParams.get('geometry') ?? '').split(',').map(Number) as [
+      number,
+      number,
+      number,
+      number,
+    ];
+    const inside = libraries.index.features.filter(
+      (f) => f.point[0] >= w && f.point[0] <= e && f.point[1] >= s && f.point[1] <= n,
+    );
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({
+        objectIdFieldName: 'OBJECTID',
+        features: inside.map((f) => ({ attributes: f.properties })),
+      }),
+    });
+  });
+  return { requests };
+}
+
+/** Shortest list of direction moves from the first library to the target, from neighbors.json. */
+export function directionRoute(): { direction: string; to: number; label: string }[] {
+  const start = libraries.order.order[0]!;
+  const previous = new Map<number, { from: number; direction: string }>();
+  const queue = [start];
+  const seen = new Set([start]);
+  while (queue.length) {
+    const id = queue.shift()!;
+    if (id === targetFeature.id) break;
+    for (const [direction, link] of Object.entries(
+      libraries.neighbors.features[String(id)]!.sectors,
+    )) {
+      if (seen.has(link.id)) continue;
+      seen.add(link.id);
+      previous.set(link.id, { from: id, direction });
+      queue.push(link.id);
+    }
+  }
+  const route: { direction: string; to: number; label: string }[] = [];
+  for (let id = targetFeature.id; id !== start;) {
+    const step = previous.get(id)!;
+    route.unshift({
+      direction: step.direction,
+      to: id,
+      label: libraries.index.features.find((f) => f.id === id)!.label,
+    });
+    id = step.from;
+  }
+  return route;
+}
+
+export const DIRECTION_KEYS: Record<string, string> = {
+  N: 'ArrowUp',
+  NE: 'PageUp',
+  E: 'ArrowRight',
+  SE: 'PageDown',
+  S: 'ArrowDown',
+  SW: 'End',
+  W: 'ArrowLeft',
+  NW: 'Home',
+};

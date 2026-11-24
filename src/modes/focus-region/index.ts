@@ -1,0 +1,360 @@
+// Mode: focus-region, the baseline (docs/DESIGN.md section 5.1).
+// A square region sits in the middle of the view. Arrow keys move it, plus and minus resize
+// it, Enter lists what is inside. The list comes from a live query of the county service.
+// On the map it is drawn with the ArcGIS SDK focus region when the SDK provides one.
+
+import { layerDef } from '../../data/catalog';
+import type {
+  CommandArgs,
+  CommandHandler,
+  CommandId,
+  CommandResult,
+  FeatureFacts,
+} from '../../commands/types';
+import type { BBox, Direction8, FeatureId, LonLat } from '../../data/types';
+import {
+  capitalize,
+  countNoun,
+  directionWord,
+  distanceText,
+  joinList,
+} from '../../describe/phrases';
+import type { Binding } from '../../input/profiles';
+import {
+  COMMON_COMMANDS,
+  announceCore,
+  commonKeyboardBindings,
+  helpFromBindings,
+  renderCore,
+  startMode,
+} from '../base';
+import type { Mode, ModeContext } from '../types';
+import { liveRegionQuery, type RegionQuery } from './live-query';
+
+export const REGION_START_WIDTH_M = 4000;
+export const REGION_MIN_WIDTH_M = 500;
+export const REGION_MAX_WIDTH_M = 64000;
+const RESIZE_FACTOR = 2;
+/** How many names are read out before "and N more". */
+const NAMES_SPOKEN = 5;
+
+const M_PER_DEG_LAT = 111320;
+const UNIT: Record<Direction8, [east: number, north: number]> = {
+  N: [0, 1],
+  NE: [1, 1],
+  E: [1, 0],
+  SE: [1, -1],
+  S: [0, -1],
+  SW: [-1, -1],
+  W: [-1, 0],
+  NW: [-1, 1],
+};
+
+// The region is the one place the app does geometry at run time (AGENTS.md, rule 4).
+export function shiftCenter(center: LonLat, direction: Direction8, meters: number): LonLat {
+  const [east, north] = UNIT[direction];
+  const mPerDegLon = M_PER_DEG_LAT * Math.cos((center[1] * Math.PI) / 180);
+  return [center[0] + (east * meters) / mPerDegLon, center[1] + (north * meters) / M_PER_DEG_LAT];
+}
+
+export function regionBBox(center: LonLat, widthM: number): BBox {
+  const half = widthM / 2;
+  const [w, s] = shiftCenter(center, 'SW', half);
+  const [e, n] = shiftCenter(center, 'NE', half);
+  return [w, s, e, n];
+}
+
+interface ScanAction {
+  label: string;
+  command: CommandId;
+  args?: CommandArgs;
+  /** Only offered when the last search found something. */
+  needsResults?: boolean;
+}
+
+const SCAN_ACTIONS: ScanAction[] = [
+  { label: 'Move north', command: 'region.move', args: { direction: 'N' } },
+  { label: 'Move east', command: 'region.move', args: { direction: 'E' } },
+  { label: 'Move south', command: 'region.move', args: { direction: 'S' } },
+  { label: 'Move west', command: 'region.move', args: { direction: 'W' } },
+  { label: 'Bigger', command: 'region.resize', args: { delta: 1 } },
+  { label: 'Smaller', command: 'region.resize', args: { delta: -1 } },
+  { label: 'List what is inside', command: 'region.open' },
+  { label: 'Next result', command: 'focus.next', needsResults: true },
+];
+
+const key = (input: string, command: CommandId, keyLabel: string, does: string, args = {}) =>
+  ({ profile: 'keyboard', input, command, keyLabel, does, args }) satisfies Binding;
+
+const BINDINGS: Binding[] = [
+  key('ArrowUp', 'region.move', 'Arrow keys', 'Move the region', { direction: 'N' }),
+  key('ArrowRight', 'region.move', 'Arrow keys', 'Move the region', { direction: 'E' }),
+  key('ArrowDown', 'region.move', 'Arrow keys', 'Move the region', { direction: 'S' }),
+  key('ArrowLeft', 'region.move', 'Arrow keys', 'Move the region', { direction: 'W' }),
+  key('+', 'region.resize', 'Plus', 'Make the region bigger', { delta: 1 }),
+  key('=', 'region.resize', 'Plus', 'Make the region bigger', { delta: 1 }),
+  key('-', 'region.resize', 'Minus', 'Make the region smaller', { delta: -1 }),
+  key('Enter', 'region.open', 'Enter', 'List what is inside the region'),
+  key('PageDown', 'focus.next', 'Page Down', 'Next result'),
+  key('PageUp', 'focus.prev', 'Page Up', 'Previous result'),
+  ...commonKeyboardBindings({ zoomKeys: false }),
+  {
+    profile: 'switch2',
+    input: 'switch1',
+    command: 'region.scan',
+    keyLabel: 'Switch 1 (Space)',
+    does: 'Next action: move, resize, list or next result',
+  },
+  {
+    profile: 'switch2',
+    input: 'switch2',
+    command: 'region.act',
+    keyLabel: 'Switch 2 (Enter)',
+    does: 'Do the action you just heard',
+  },
+];
+
+export interface FocusRegionOptions {
+  /** Replace the live query (tests). */
+  query?: RegionQuery;
+}
+
+export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
+  const query = options.query ?? liveRegionQuery;
+  let ctx: ModeContext | null = null;
+  let stop: (() => void) | null = null;
+  let center: LonLat = [0, 0];
+  let widthM = REGION_START_WIDTH_M;
+  let scanIndex = -1;
+  let hasResults = false;
+  /** Goes up whenever the region changes, so a late answer for an old region is dropped. */
+  let generation = 0;
+
+  const bbox = (): BBox => regionBBox(center, widthM);
+
+  const clearResults = (): void => {
+    hasResults = false;
+    generation++;
+    if (ctx) {
+      // An empty scope: there is nothing to step through until a search has run.
+      ctx.session.scope = [];
+      ctx.session.setFocus(null, false);
+    }
+  };
+
+  const resetRegion = (): void => {
+    center = [...ctx!.session.layer.order.center];
+    widthM = REGION_START_WIDTH_M;
+    scanIndex = -1;
+    clearResults();
+  };
+
+  const actions = (): ScanAction[] => SCAN_ACTIONS.filter((a) => !a.needsResults || hasResults);
+
+  const runQuery = (): void => {
+    const c = ctx!;
+    const asked = ++generation;
+    const layerId = c.session.layerId;
+    const def = layerDef(layerId);
+    const meta = c.session.layer.meta;
+    query(def.url, meta.objectIdField, bbox()).then(
+      (answer) => {
+        if (ctx !== c || asked !== generation) return;
+        const features: FeatureFacts[] = [];
+        const names: string[] = [];
+        for (const f of answer.features) {
+          names.push(def.label(f.attributes, f.id ?? 0));
+          if (f.id !== null && c.session.has(f.id, layerId)) {
+            features.push(c.session.facts(f.id, layerId));
+          }
+        }
+        const ids: FeatureId[] = features.map((f) => f.id);
+        c.session.scope = ids;
+        c.session.setFocus(null, false);
+        hasResults = ids.length > 0;
+        c.registry.emit({
+          kind: 'regionListed',
+          command: 'region.open',
+          count: answer.features.length,
+          exceededLimit: answer.exceededLimit,
+          noun: def.noun,
+          features,
+          names,
+        });
+      },
+      () => {
+        if (ctx !== c || asked !== generation) return;
+        c.registry.emit({ kind: 'blocked', command: 'region.open', reason: 'query-failed' });
+      },
+    );
+  };
+
+  const extensions: Partial<Record<CommandId, CommandHandler>> = {
+    'region.move': ({ direction }) => {
+      const command = 'region.move';
+      if (!direction) return { kind: 'blocked', command, reason: 'bad-arguments' };
+      // One move is half the region's width, so each step overlaps the last.
+      const movedM = widthM / 2;
+      const next = shiftCenter(center, direction, movedM);
+      const [w, s, e, n] = ctx!.session.scenario.bbox;
+      if (next[0] < w || next[0] > e || next[1] < s || next[1] > n) {
+        return { kind: 'blocked', command, reason: 'edge' };
+      }
+      center = next;
+      clearResults();
+      return { kind: 'region', command, action: 'moved', direction, movedM, widthM, bbox: bbox() };
+    },
+    'region.resize': ({ delta }) => {
+      const command = 'region.resize';
+      if (!delta) return { kind: 'blocked', command, reason: 'bad-arguments' };
+      const next = delta > 0 ? widthM * RESIZE_FACTOR : widthM / RESIZE_FACTOR;
+      if (next < REGION_MIN_WIDTH_M) return { kind: 'blocked', command, reason: 'min-size' };
+      if (next > REGION_MAX_WIDTH_M) return { kind: 'blocked', command, reason: 'max-size' };
+      widthM = next;
+      clearResults();
+      return { kind: 'region', command, action: 'resized', widthM, bbox: bbox() };
+    },
+    'region.open': () => {
+      runQuery();
+      return { kind: 'pending', command: 'region.open', what: 'region-query' };
+    },
+    'region.scan': () => {
+      const list = actions();
+      scanIndex = (scanIndex + 1) % list.length;
+      return {
+        kind: 'scanItem',
+        command: 'region.scan',
+        label: list[scanIndex]!.label,
+        index: scanIndex + 1,
+        total: list.length,
+      };
+    },
+    'region.act': () => {
+      const action = actions()[scanIndex];
+      if (!action) return { kind: 'blocked', command: 'region.act', reason: 'no-candidate' };
+      return ctx!.registry.call(action.command, action.args ?? {});
+    },
+  };
+
+  const render = (result: CommandResult): void => {
+    const surface = ctx!.surface;
+    switch (result.kind) {
+      case 'region':
+        surface.highlight(null);
+        surface.region(result.bbox);
+        break;
+      case 'moved':
+        // Stepping through results: mark the place but keep the view on the region.
+        surface.highlight(result.to);
+        break;
+      case 'layerChanged':
+        surface.clear();
+        surface.setFocusLayer(result.layerId);
+        resetRegion();
+        surface.region(bbox());
+        break;
+      default:
+        renderCore(result, ctx!);
+    }
+  };
+
+  const mode: Mode = {
+    id: 'focus-region',
+    label: 'Focus region',
+    summary:
+      'The baseline. A square region sits on the map. You move and resize it, then ask what ' +
+      'is inside. You only learn what is there after you ask.',
+    layers: {
+      structure: 'None: the map is searched one square at a time.',
+      navigation: 'Move the region, resize it, list what is inside, step through the list.',
+      description: 'How far the region moved, its size, then the names found.',
+      input: 'Arrow keys, plus, minus and Enter; or two switches (scan actions, do).',
+      visual: 'The region is drawn in the middle of the view; the map moves under it.',
+    },
+    commands: [
+      ...COMMON_COMMANDS,
+      'region.move',
+      'region.resize',
+      'region.open',
+      'region.scan',
+      'region.act',
+      'focus.next',
+      'focus.prev',
+    ],
+    bindings: BINDINGS,
+    help: (profile) => helpFromBindings(BINDINGS, profile),
+    embedded: {
+      hint: 'Map with a movable search region. Press Enter to use the map. Escape leaves it.',
+    },
+
+    announce(result, c) {
+      const { verbosity } = c.settings.get();
+      const brief = verbosity === 'brief';
+      switch (result.kind) {
+        case 'region':
+          if (result.action === 'moved' && result.direction) {
+            const word = capitalize(directionWord(result.direction));
+            return brief ? word : word + ' ' + distanceText(result.movedM ?? 0) + '.';
+          }
+          return 'Region ' + distanceText(result.widthM) + ' wide.';
+        case 'pending':
+          return 'Searching.';
+        case 'regionListed': {
+          if (result.count === 0) return 'No ' + result.noun.many + ' here.';
+          const spoken = result.names.slice(0, NAMES_SPOKEN);
+          const more = result.names.length - spoken.length;
+          let text =
+            capitalize(countNoun(result.count, result.noun)) +
+            ': ' +
+            joinList(more > 0 ? [...spoken, more + ' more'] : spoken) +
+            '.';
+          if (result.exceededLimit) {
+            text += ' The service stopped at its record limit. There are more.';
+          }
+          return text;
+        }
+        case 'scanItem':
+          return brief
+            ? result.label
+            : result.label + '. ' + result.index + ' of ' + result.total + '.';
+        case 'layerChanged':
+          return (announceCore(result, c, mode) ?? '') + ' Region back in the middle.';
+        case 'blocked':
+          if (result.reason === 'empty') return 'No results yet. List what is inside first.';
+          return announceCore(result, c, mode);
+        default:
+          return announceCore(result, c, mode);
+      }
+    },
+
+    enter(c) {
+      ctx = c;
+      stop = startMode(mode, c, { extensions, render });
+      c.surface.setFocusLayer(c.session.layerId);
+      resetRegion();
+      c.surface.region(bbox());
+      const { verbosity, profile } = c.settings.get();
+      const noun = layerDef(c.session.layerId).noun;
+      const size = 'A square region ' + distanceText(widthM) + ' wide, in the middle of the map.';
+      c.announcer.announce(
+        verbosity === 'brief'
+          ? 'Focus region.'
+          : 'Focus region. ' +
+              size +
+              (profile === 'keyboard'
+                ? ' Arrow keys move it. Enter lists the ' + noun.many + ' inside.'
+                : ' Switch 1 steps through the actions. Switch 2 does one.'),
+      );
+    },
+
+    exit() {
+      // A query still in flight is dropped: its answer checks ctx before doing anything.
+      generation++;
+      stop?.();
+      stop = null;
+      if (ctx) ctx.session.scope = null;
+      ctx = null;
+    },
+  };
+  return mode;
+}

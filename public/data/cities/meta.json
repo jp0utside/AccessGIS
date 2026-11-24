@@ -1,0 +1,53 @@
+{
+  "id": "cities",
+  "name": "City Boundaries SMC",
+  "sourceUrl": "https://services.arcgis.com/yq3FgOI44hYHAFVZ/arcgis/rest/services/City_Boundaries_SMC/FeatureServer/0",
+  "attribution": "County of San Mateo",
+  "snapshotDate": "2026-11-23",
+  "exportPath": "geojson",
+  "geometry": "polygon",
+  "geometryTypes": [
+    "MultiPolygon",
+    "Polygon"
+  ],
+  "featureCount": 55,
+  "serviceCount": 55,
+  "objectIdField": "OBJECTID",
+  "fields": [
+    {
+      "name": "OBJECTID",
+      "type": "esriFieldTypeOID",
+      "alias": "OBJECTID"
+    },
+    {
+      "name": "ABBREVIATION",
+      "type": "esriFieldTypeString",
+      "alias": "Name Abbreviation"
+    },
+    {
+      "name": "COMMONNAME",
+      "type": "esriFieldTypeString",
+      "alias": "Common Name"
+    },
+    {
+      "name": "NAME",
+      "type": "esriFieldTypeString",
+      "alias": "Formal Name"
+    },
+    {
+      "name": "UNINCORPORATED",
+      "type": "esriFieldTypeDouble",
+      "alias": "Unincorporated Area"
+    },
+    {
+      "name": "Shape__Area",
+      "type": "esriFieldTypeDouble",
+      "alias": "Shape__Area"
+    },
+    {
+      "name": "Shape__Length",
+      "type": "esriFieldTypeDouble",
+      "alias": "Shape__Length"
+    }
+  ]
+}

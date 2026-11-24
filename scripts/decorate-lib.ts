@@ -1,0 +1,599 @@
+// Pure functions for layer decoration (docs/DESIGN.md section 4).
+// All distances are in meters; bearings are degrees clockwise from true north.
+// Distances and bearings use Turf's great-circle (spherical) formulas.
+
+import {
+  area as turfArea,
+  bearing as turfBearing,
+  booleanPointInPolygon,
+  centerOfMass,
+  distance as turfDistance,
+  pointOnFeature,
+} from '@turf/turf';
+import type { Feature, MultiPolygon, Point, Polygon, Position } from 'geojson';
+import {
+  DIRECTIONS,
+  type BBox,
+  type CellEntry,
+  type ContainmentFile,
+  type ContextEntry,
+  type Direction8,
+  type FeatureId,
+  type IndexEntry,
+  type LonLat,
+  type NeighborEntry,
+  type NeighborLink,
+  type OrderFile,
+  type SalienceFile,
+  type ZoneHit,
+} from '../src/data/types';
+import type { LayerDef } from '../src/data/catalog';
+
+export type AnyFeature = Feature<Point | Polygon | MultiPolygon, Record<string, unknown>>;
+export type PolyFeature = Feature<Polygon | MultiPolygon, Record<string, unknown>>;
+
+const round = (n: number, places: number): number => {
+  const f = 10 ** places;
+  return Math.round(n * f) / f;
+};
+const roundM = (m: number): number => round(m, 1);
+/** One decimal place, without letting the rounding push a bearing into the next sector. */
+const roundDeg = (d: number): number => {
+  const rounded = round(d, 1) % 360;
+  if (sectorOf(rounded) === sectorOf(d)) return rounded;
+  const down = Math.floor(d * 10) / 10;
+  return sectorOf(down) === sectorOf(d) ? down : Math.ceil(d * 10) / 10;
+};
+const roundCoord = (c: number): number => round(c, 6);
+
+export function distanceM(a: LonLat, b: LonLat): number {
+  return turfDistance(a, b, { units: 'meters' });
+}
+
+/** Initial great-circle bearing from a to b, 0 to 360. */
+export function bearingDeg(a: LonLat, b: LonLat): number {
+  return (turfBearing(a, b) + 360) % 360;
+}
+
+/** The 45 degree sector a bearing falls in. North covers 337.5 to 22.5. */
+export function sectorOf(bearing: number): Direction8 {
+  return DIRECTIONS[Math.round((((bearing % 360) + 360) % 360) / 45) % 8]!;
+}
+
+/** Smallest angle between a bearing and the middle of a sector. */
+export function offSectorDeg(bearing: number, sector: Direction8): number {
+  const mid = DIRECTIONS.indexOf(sector) * 45;
+  const diff = Math.abs(bearing - mid) % 360;
+  return diff > 180 ? 360 - diff : diff;
+}
+
+// ---------------------------------------------------------------------------
+// Index: label, point and bbox for every feature
+// ---------------------------------------------------------------------------
+
+function eachPosition(feature: AnyFeature, fn: (p: Position) => void): void {
+  const g = feature.geometry;
+  if (g.type === 'Point') fn(g.coordinates);
+  else if (g.type === 'Polygon') g.coordinates.forEach((r) => r.forEach(fn));
+  else g.coordinates.forEach((poly) => poly.forEach((r) => r.forEach(fn)));
+}
+
+export function bboxOf(feature: AnyFeature): BBox {
+  let w = Infinity;
+  let s = Infinity;
+  let e = -Infinity;
+  let n = -Infinity;
+  eachPosition(feature, (p) => {
+    w = Math.min(w, p[0]!);
+    e = Math.max(e, p[0]!);
+    s = Math.min(s, p[1]!);
+    n = Math.max(n, p[1]!);
+  });
+  return [roundCoord(w), roundCoord(s), roundCoord(e), roundCoord(n)];
+}
+
+/** The point itself, or the center of mass of a polygon moved inside it if needed. */
+export function insidePoint(feature: AnyFeature): LonLat {
+  if (feature.geometry.type === 'Point') {
+    const [x, y] = feature.geometry.coordinates;
+    return [roundCoord(x!), roundCoord(y!)];
+  }
+  const poly = feature as PolyFeature;
+  let pt = centerOfMass(poly);
+  if (!booleanPointInPolygon(pt, poly)) pt = pointOnFeature(poly);
+  const [x, y] = pt.geometry.coordinates;
+  return [roundCoord(x!), roundCoord(y!)];
+}
+
+function cleanProps(props: Record<string, unknown>): Record<string, string | number | null> {
+  const out: Record<string, string | number | null> = {};
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith('Shape__')) continue;
+    if (typeof v === 'string') out[k] = v.trim();
+    else if (typeof v === 'number') out[k] = v;
+    else out[k] = null;
+  }
+  return out;
+}
+
+export function buildIndex(def: LayerDef, features: AnyFeature[]): IndexEntry[] {
+  return features.map((f) => {
+    const id = Number(f.id);
+    return {
+      id,
+      label: def.label(f.properties, id),
+      point: insidePoint(f),
+      bbox: bboxOf(f),
+      properties: cleanProps(f.properties),
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Neighbors
+// ---------------------------------------------------------------------------
+
+/** Points: the nearest other feature in each of the 8 compass sectors. */
+export function pointNeighbors(index: IndexEntry[]): Record<string, NeighborEntry> {
+  const out: Record<string, NeighborEntry> = {};
+  for (const a of index) {
+    const sectors: Partial<Record<Direction8, NeighborLink>> = {};
+    for (const b of index) {
+      if (a.id === b.id) continue;
+      const d = distanceM(a.point, b.point);
+      // Two features at the same spot have no direction between them.
+      if (d < 1) continue;
+      const brg = bearingDeg(a.point, b.point);
+      const sector = sectorOf(brg);
+      const best = sectors[sector];
+      if (!best || d < best.distanceM) {
+        sectors[sector] = { id: b.id, distanceM: roundM(d), bearingDeg: roundDeg(brg) };
+      }
+    }
+    out[String(a.id)] = { sectors };
+  }
+  return out;
+}
+
+interface Seg {
+  ax: number;
+  ay: number;
+  bx: number;
+  by: number;
+}
+
+/** Local flat projection in meters. Good to well under 1% across the county. */
+export function makeProjector(lat0: number): (p: Position) => [number, number] {
+  const R = 6371008.8;
+  const k = Math.cos((lat0 * Math.PI) / 180);
+  return (p) => [((p[0]! * Math.PI) / 180) * R * k, ((p[1]! * Math.PI) / 180) * R];
+}
+
+function segmentsOf(feature: PolyFeature, project: (p: Position) => [number, number]): Seg[] {
+  const segs: Seg[] = [];
+  const polys =
+    feature.geometry.type === 'Polygon'
+      ? [feature.geometry.coordinates]
+      : feature.geometry.coordinates;
+  for (const poly of polys) {
+    for (const ring of poly) {
+      for (let i = 0; i < ring.length - 1; i++) {
+        const [ax, ay] = project(ring[i]!);
+        const [bx, by] = project(ring[i + 1]!);
+        if (ax !== bx || ay !== by) segs.push({ ax, ay, bx, by });
+      }
+    }
+  }
+  return segs;
+}
+
+function pointSegDist(px: number, py: number, s: Seg): number {
+  const dx = s.bx - s.ax;
+  const dy = s.by - s.ay;
+  const len2 = dx * dx + dy * dy;
+  let t = len2 === 0 ? 0 : ((px - s.ax) * dx + (py - s.ay) * dy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (s.ax + t * dx), py - (s.ay + t * dy));
+}
+
+class SegGrid {
+  private readonly cells = new Map<string, Seg[]>();
+  constructor(
+    segs: Seg[],
+    private readonly size: number,
+  ) {
+    for (const s of segs) {
+      const x0 = Math.floor(Math.min(s.ax, s.bx) / size);
+      const x1 = Math.floor(Math.max(s.ax, s.bx) / size);
+      const y0 = Math.floor(Math.min(s.ay, s.by) / size);
+      const y1 = Math.floor(Math.max(s.ay, s.by) / size);
+      for (let x = x0; x <= x1; x++) {
+        for (let y = y0; y <= y1; y++) {
+          const key = `${x}:${y}`;
+          let list = this.cells.get(key);
+          if (!list) this.cells.set(key, (list = []));
+          list.push(s);
+        }
+      }
+    }
+  }
+  /** True when some segment passes within `tol` of the point. */
+  near(px: number, py: number, tol: number): boolean {
+    const x0 = Math.floor((px - tol) / this.size);
+    const x1 = Math.floor((px + tol) / this.size);
+    const y0 = Math.floor((py - tol) / this.size);
+    const y1 = Math.floor((py + tol) / this.size);
+    for (let x = x0; x <= x1; x++) {
+      for (let y = y0; y <= y1; y++) {
+        const list = this.cells.get(`${x}:${y}`);
+        if (!list) continue;
+        for (const s of list) if (pointSegDist(px, py, s) <= tol) return true;
+      }
+    }
+    return false;
+  }
+}
+
+export interface BorderOptions {
+  /** How close two borders must run to count as shared. */
+  toleranceM: number;
+  /** Shorter shared borders (corner touches, slivers) are ignored. */
+  minSharedM: number;
+}
+export const DEFAULT_BORDER_OPTIONS: BorderOptions = { toleranceM: 5, minSharedM: 30 };
+
+/**
+ * Polygons: features that share a border. The shared length is the length of one feature's
+ * boundary segments that run within the tolerance of the other's boundary, averaged over both
+ * directions. Each feature also gets one neighbor per compass sector: the one with the longest
+ * shared border among those whose inside point lies in that sector.
+ */
+export function polygonNeighbors(
+  index: IndexEntry[],
+  features: PolyFeature[],
+  options: BorderOptions = DEFAULT_BORDER_OPTIONS,
+): Record<string, NeighborEntry> {
+  const lat0 = index.reduce((s, e) => s + e.point[1], 0) / Math.max(1, index.length);
+  const project = makeProjector(lat0);
+  const pad = options.toleranceM;
+  const prepared = features.map((f, i) => {
+    const segs = segmentsOf(f, project);
+    let w = Infinity;
+    let s = Infinity;
+    let e = -Infinity;
+    let n = -Infinity;
+    for (const sg of segs) {
+      w = Math.min(w, sg.ax, sg.bx);
+      e = Math.max(e, sg.ax, sg.bx);
+      s = Math.min(s, sg.ay, sg.by);
+      n = Math.max(n, sg.ay, sg.by);
+    }
+    return { entry: index[i]!, segs, grid: new SegGrid(segs, 250), box: [w, s, e, n] as const };
+  });
+
+  const sharedOneWay = (a: (typeof prepared)[number], b: (typeof prepared)[number]): number => {
+    let total = 0;
+    for (const s of a.segs) {
+      const mx = (s.ax + s.bx) / 2;
+      const my = (s.ay + s.by) / 2;
+      if (mx < b.box[0] - pad || mx > b.box[2] + pad || my < b.box[1] - pad || my > b.box[3] + pad)
+        continue;
+      if (b.grid.near(mx, my, options.toleranceM)) total += Math.hypot(s.bx - s.ax, s.by - s.ay);
+    }
+    return total;
+  };
+
+  const links = new Map<FeatureId, NeighborLink[]>(index.map((e) => [e.id, []]));
+  for (let i = 0; i < prepared.length; i++) {
+    for (let j = i + 1; j < prepared.length; j++) {
+      const a = prepared[i]!;
+      const b = prepared[j]!;
+      if (
+        a.box[0] > b.box[2] + pad ||
+        b.box[0] > a.box[2] + pad ||
+        a.box[1] > b.box[3] + pad ||
+        b.box[1] > a.box[3] + pad
+      )
+        continue;
+      const shared = (sharedOneWay(a, b) + sharedOneWay(b, a)) / 2;
+      if (shared < options.minSharedM) continue;
+      const d = distanceM(a.entry.point, b.entry.point);
+      if (d < 1) continue;
+      links.get(a.entry.id)!.push({
+        id: b.entry.id,
+        distanceM: roundM(d),
+        bearingDeg: roundDeg(bearingDeg(a.entry.point, b.entry.point)),
+        sharedBorderM: roundM(shared),
+      });
+      links.get(b.entry.id)!.push({
+        id: a.entry.id,
+        distanceM: roundM(d),
+        bearingDeg: roundDeg(bearingDeg(b.entry.point, a.entry.point)),
+        sharedBorderM: roundM(shared),
+      });
+    }
+  }
+
+  const out: Record<string, NeighborEntry> = {};
+  for (const e of index) {
+    const borders = links.get(e.id)!.sort((x, y) => y.sharedBorderM! - x.sharedBorderM!);
+    const sectors: Partial<Record<Direction8, NeighborLink>> = {};
+    for (const link of borders) {
+      const sector = sectorOf(link.bearingDeg);
+      if (!sectors[sector]) sectors[sector] = link;
+    }
+    out[String(e.id)] = { sectors, borders };
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Order: grid cells along a Hilbert curve
+// ---------------------------------------------------------------------------
+
+/** Distance along a Hilbert curve of side 2^order for cell (x, y). */
+export function hilbertIndex(order: number, x: number, y: number): number {
+  let d = 0;
+  for (let s = 2 ** (order - 1); s >= 1; s /= 2) {
+    const rx = (x & s) > 0 ? 1 : 0;
+    const ry = (y & s) > 0 ? 1 : 0;
+    d += s * s * ((3 * rx) ^ ry);
+    if (ry === 0) {
+      if (rx === 1) {
+        x = s - 1 - x;
+        y = s - 1 - y;
+      }
+      [x, y] = [y, x];
+    }
+  }
+  return d;
+}
+
+const FINE_ORDER = 10;
+
+export function buildOrder(
+  def: LayerDef,
+  index: IndexEntry[],
+  placeOf: (id: FeatureId) => string | null,
+): Omit<OrderFile, 'layer' | 'snapshotDate'> {
+  let w = Infinity;
+  let s = Infinity;
+  let e = -Infinity;
+  let n = -Infinity;
+  for (const f of index) {
+    w = Math.min(w, f.bbox[0]);
+    s = Math.min(s, f.bbox[1]);
+    e = Math.max(e, f.bbox[2]);
+    n = Math.max(n, f.bbox[3]);
+  }
+  const bbox: BBox = [w, s, e, n];
+  const center: LonLat = [roundCoord((w + e) / 2), roundCoord((s + n) / 2)];
+
+  // Cell size in degrees at the middle latitude of the layer.
+  const mPerDegLat = distanceM([center[0], center[1] - 0.5], [center[0], center[1] + 0.5]);
+  const mPerDegLon = distanceM([center[0] - 0.5, center[1]], [center[0] + 0.5, center[1]]);
+  const dLon = def.cellSizeM / mPerDegLon;
+  const dLat = def.cellSizeM / mPerDegLat;
+  const gridCols = Math.max(1, Math.ceil((e - w) / dLon + 1e-9));
+  const gridRows = Math.max(1, Math.ceil((n - s) / dLat + 1e-9));
+  const gridOrder = Math.max(1, Math.ceil(Math.log2(Math.max(gridCols, gridRows))));
+
+  const fineSide = 2 ** FINE_ORDER;
+  const spanLon = Math.max(e - w, 1e-9);
+  const spanLat = Math.max(n - s, 1e-9);
+
+  const features: OrderFile['features'] = {};
+  const byCell = new Map<string, { col: number; row: number; ids: FeatureId[] }>();
+  for (const f of index) {
+    const col = Math.min(gridCols - 1, Math.max(0, Math.floor((f.point[0] - w) / dLon)));
+    const row = Math.min(gridRows - 1, Math.max(0, Math.floor((f.point[1] - s) / dLat)));
+    const cell = `c${col}r${row}`;
+    const fx = Math.min(fineSide - 1, Math.floor(((f.point[0] - w) / spanLon) * fineSide));
+    const fy = Math.min(fineSide - 1, Math.floor(((f.point[1] - s) / spanLat) * fineSide));
+    features[String(f.id)] = { hilbert: hilbertIndex(FINE_ORDER, fx, fy), cell };
+    let group = byCell.get(cell);
+    if (!group) byCell.set(cell, (group = { col, row, ids: [] }));
+    group.ids.push(f.id);
+  }
+
+  const byHilbert = (a: FeatureId, b: FeatureId): number =>
+    features[String(a)]!.hilbert - features[String(b)]!.hilbert || a - b;
+
+  const cellBox = (c0: number, r0: number, c1: number, r1: number): BBox => [
+    roundCoord(w + c0 * dLon),
+    roundCoord(s + r0 * dLat),
+    roundCoord(w + (c1 + 1) * dLon),
+    roundCoord(s + (r1 + 1) * dLat),
+  ];
+
+  const cells: CellEntry[] = [...byCell.entries()]
+    .map(([id, g]) => {
+      const featureIds = g.ids.sort(byHilbert);
+      const counts = new Map<string, number>();
+      for (const fid of featureIds) {
+        const place = placeOf(fid);
+        if (place) counts.set(place, (counts.get(place) ?? 0) + 1);
+      }
+      const places = [...counts.entries()]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .slice(0, 2)
+        .map(([name]) => name);
+      return {
+        id,
+        col: g.col,
+        row: g.row,
+        hilbert: hilbertIndex(gridOrder, g.col, g.row),
+        bbox: cellBox(g.col, g.row, g.col, g.row),
+        viewBbox: cellBox(g.col - 1, g.row - 1, g.col + 1, g.row + 1),
+        featureIds,
+        places,
+      };
+    })
+    .sort((a, b) => a.hilbert - b.hilbert);
+
+  // Feature order follows the cells, so stepping never leaves a cell before it is finished.
+  const order = cells.flatMap((c) => c.featureIds);
+
+  return { cellSizeM: def.cellSizeM, bbox, center, gridCols, gridRows, features, order, cells };
+}
+
+// ---------------------------------------------------------------------------
+// Containment
+// ---------------------------------------------------------------------------
+
+export interface ZoneLayer {
+  id: string;
+  index: IndexEntry[];
+  features: PolyFeature[];
+  areasM2: number[];
+}
+
+export function prepareZoneLayer(
+  id: string,
+  index: IndexEntry[],
+  features: AnyFeature[],
+): ZoneLayer {
+  const polys = features as PolyFeature[];
+  return { id, index, features: polys, areasM2: polys.map((f) => turfArea(f)) };
+}
+
+const inBBox = (p: LonLat, b: BBox): boolean =>
+  p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3];
+
+/** Indexes of the zones that contain the point. */
+function zonesHolding(p: LonLat, zone: ZoneLayer): number[] {
+  const hits: number[] = [];
+  for (let i = 0; i < zone.index.length; i++) {
+    if (inBBox(p, zone.index[i]!.bbox) && booleanPointInPolygon(p, zone.features[i]!)) hits.push(i);
+  }
+  return hits;
+}
+
+/** Points on a regular grid that fall inside the polygon. */
+function samplePoints(entry: IndexEntry, feature: PolyFeature, perSide: number): LonLat[] {
+  const [w, s, e, n] = entry.bbox;
+  const pts: LonLat[] = [entry.point];
+  for (let i = 0; i < perSide; i++) {
+    for (let j = 0; j < perSide; j++) {
+      const p: LonLat = [w + ((i + 0.5) / perSide) * (e - w), s + ((j + 0.5) / perSide) * (n - s)];
+      if (booleanPointInPolygon(p, feature)) pts.push(p);
+    }
+  }
+  return pts;
+}
+
+/** A polygon counts as overlapping a zone when at least this share of its samples fall inside. */
+export const OVERLAP_MIN_SHARE = 0.03;
+
+/**
+ * For each feature, the zones of one other layer that contain it.
+ * Points: point-in-polygon. Polygons: the zone holding the inside point, plus zones that hold a
+ * meaningful share of a grid of sample points (an estimate of overlap, not an exact intersection).
+ * The primary zone is the smallest zone holding the point, which is the most specific place.
+ */
+export function containmentIn(
+  index: IndexEntry[],
+  features: AnyFeature[],
+  zone: ZoneLayer,
+): Record<string, ZoneHit> {
+  const smallestFirst = (a: number, b: number): number => zone.areasM2[a]! - zone.areasM2[b]!;
+  const out: Record<string, ZoneHit> = {};
+  index.forEach((entry, i) => {
+    const holding = zonesHolding(entry.point, zone).sort(smallestFirst);
+    const primaryIdx = holding[0];
+    const ids: FeatureId[] = holding.map((z) => zone.index[z]!.id);
+    const feature = features[i]!;
+    if (feature.geometry.type !== 'Point') {
+      const samples = samplePoints(entry, feature as PolyFeature, 24);
+      const counts = new Map<number, number>();
+      for (const p of samples) {
+        for (const z of zonesHolding(p, zone)) counts.set(z, (counts.get(z) ?? 0) + 1);
+      }
+      const overlapped = [...counts.entries()]
+        .filter(([, c]) => c / samples.length >= OVERLAP_MIN_SHARE)
+        .sort((a, b) => b[1] - a[1])
+        .map(([z]) => zone.index[z]!.id);
+      for (const id of overlapped) if (!ids.includes(id)) ids.push(id);
+    }
+    out[String(entry.id)] = {
+      primary: primaryIdx === undefined ? null : zone.index[primaryIdx]!.id,
+      ids,
+    };
+  });
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Context and salience
+// ---------------------------------------------------------------------------
+
+export interface NamedPointLayer {
+  id: string;
+  index: IndexEntry[];
+}
+
+export function buildContext(
+  layerId: string,
+  index: IndexEntry[],
+  containment: ContainmentFile['features'],
+  cityLayer: { id: string; index: IndexEntry[] } | null,
+  districtLayer: { id: string; index: IndexEntry[] } | null,
+  namedPointLayers: NamedPointLayer[],
+): Record<string, ContextEntry> {
+  const nameIn = (layer: { id: string; index: IndexEntry[] } | null, featureId: FeatureId) => {
+    if (!layer || layer.id === layerId) return null;
+    const primary = containment[String(featureId)]?.[layer.id]?.primary;
+    if (primary === null || primary === undefined) return null;
+    const zone = layer.index.find((z) => z.id === primary);
+    return zone ? { id: zone.id, name: zone.label } : null;
+  };
+  const out: Record<string, ContextEntry> = {};
+  for (const f of index) {
+    let nearest: ContextEntry['nearestNamed'] = null;
+    for (const layer of namedPointLayers) {
+      for (const other of layer.index) {
+        if (layer.id === layerId && other.id === f.id) continue;
+        const d = distanceM(f.point, other.point);
+        if (!nearest || d < nearest.distanceM) {
+          nearest = {
+            layer: layer.id,
+            id: other.id,
+            name: other.label,
+            distanceM: roundM(d),
+            bearingDeg: roundDeg(d < 1 ? 0 : bearingDeg(f.point, other.point)),
+          };
+        }
+      }
+    }
+    out[String(f.id)] = {
+      city: nameIn(cityLayer, f.id),
+      district: nameIn(districtLayer, f.id),
+      nearestNamed: nearest,
+    };
+  }
+  return out;
+}
+
+export function buildSalience(
+  def: LayerDef,
+  index: IndexEntry[],
+  features: AnyFeature[],
+  center: LonLat,
+): Omit<SalienceFile, 'layer' | 'snapshotDate'> {
+  let basis: SalienceFile['basis'] = def.salience;
+  const hasPopulation = index.every((f) => typeof f.properties.POPULATION === 'number');
+  if (basis === 'population' && !hasPopulation) basis = 'area';
+  if (def.geometry === 'point') basis = 'distance-from-center';
+
+  // Higher score is more salient.
+  const score = new Map<FeatureId, number>();
+  index.forEach((f, i) => {
+    if (basis === 'population') score.set(f.id, Number(f.properties.POPULATION));
+    else if (basis === 'area') score.set(f.id, turfArea(features[i]!));
+    else score.set(f.id, -distanceM(f.point, center));
+  });
+  const order = index.map((f) => f.id).sort((a, b) => score.get(b)! - score.get(a)! || a - b);
+  const ranks: Record<string, number> = {};
+  order.forEach((id, i) => (ranks[String(id)] = i + 1));
+  return { basis, order, ranks };
+}
