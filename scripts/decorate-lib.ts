@@ -23,6 +23,7 @@ import {
   type ContextEntry,
   type Direction8,
   type FeatureId,
+  type HierarchyEntry,
   type Hop,
   type IndexEntry,
   type LonLat,
@@ -98,16 +99,73 @@ export function bboxOf(feature: AnyFeature): BBox {
   return [roundCoord(w), roundCoord(s), roundCoord(e), roundCoord(n)];
 }
 
-/** The point itself, or the center of mass of a polygon moved inside it if needed. */
+/**
+ * A point well inside a polygon, for polygons whose center of mass falls outside them (an L
+ * shape, a ring around a bay). Horizontal lines are laid across the largest part of the
+ * polygon at several heights; the point is the middle of the widest stretch of polygon that
+ * any of them crosses. Holes are respected. Null for a degenerate polygon.
+ */
+export function widestInsidePoint(feature: PolyFeature): LonLat | null {
+  const parts =
+    feature.geometry.type === 'Polygon'
+      ? [feature.geometry.coordinates]
+      : feature.geometry.coordinates;
+  const ringArea = (ring: Position[]): number => {
+    let sum = 0;
+    for (let i = 0; i < ring.length - 1; i++) {
+      sum += ring[i]![0]! * ring[i + 1]![1]! - ring[i + 1]![0]! * ring[i]![1]!;
+    }
+    return Math.abs(sum) / 2;
+  };
+  let part: Position[][] | null = null;
+  for (const candidate of parts) {
+    if (!candidate[0]) continue;
+    if (!part || ringArea(candidate[0]) > ringArea(part[0]!)) part = candidate;
+  }
+  if (!part) return null;
+  let south = Infinity;
+  let north = -Infinity;
+  for (const p of part[0]!) {
+    south = Math.min(south, p[1]!);
+    north = Math.max(north, p[1]!);
+  }
+  let best: { width: number; point: LonLat } | null = null;
+  for (const share of [0.5, 0.375, 0.625, 0.25, 0.75, 0.125, 0.875]) {
+    const y = south + share * (north - south);
+    // Where the line crosses the rings. Between crossing 1 and 2, 3 and 4, ... it is inside.
+    const xs: number[] = [];
+    for (const ring of part) {
+      for (let i = 0; i < ring.length - 1; i++) {
+        const [ax, ay] = ring[i] as [number, number];
+        const [bx, by] = ring[i + 1] as [number, number];
+        if (ay > y !== by > y) xs.push(ax + ((y - ay) / (by - ay)) * (bx - ax));
+      }
+    }
+    xs.sort((p, q) => p - q);
+    for (let i = 0; i + 1 < xs.length; i += 2) {
+      const width = xs[i + 1]! - xs[i]!;
+      if (!best || width > best.width) best = { width, point: [(xs[i]! + xs[i + 1]!) / 2, y] };
+    }
+  }
+  return best?.point ?? null;
+}
+
+/**
+ * The label point of a feature: the point itself, or for a polygon its center of mass. When
+ * the center of mass is outside the polygon, a point well inside it is used instead (never a
+ * point on the border, which would make "which zone holds this" a coin toss).
+ */
 export function insidePoint(feature: AnyFeature): LonLat {
   if (feature.geometry.type === 'Point') {
     const [x, y] = feature.geometry.coordinates;
     return [roundCoord(x!), roundCoord(y!)];
   }
   const poly = feature as PolyFeature;
-  let pt = centerOfMass(poly);
-  if (!booleanPointInPolygon(pt, poly)) pt = pointOnFeature(poly);
-  const [x, y] = pt.geometry.coordinates;
+  const center = centerOfMass(poly).geometry.coordinates;
+  let [x, y] = center;
+  if (!booleanPointInPolygon(center, poly, { ignoreBoundary: true })) {
+    [x, y] = widestInsidePoint(poly) ?? pointOnFeature(poly).geometry.coordinates;
+  }
   return [roundCoord(x!), roundCoord(y!)];
 }
 
@@ -888,4 +946,45 @@ export function buildSalience(
   const ranks: Record<string, number> = {};
   order.forEach((id, i) => (ranks[String(id)] = i + 1));
   return { basis, order, ranks };
+}
+
+// ---------------------------------------------------------------------------
+// Hierarchy: parent and child links between the layers of a scenario
+// ---------------------------------------------------------------------------
+
+/**
+ * Parent and child links for one layer. The rule: a child belongs to the parent feature that
+ * contains its label point. That is the `primary` zone of containment.json (the smallest zone
+ * holding the point, where zones overlap), so no new geometry is needed here.
+ *
+ * @param containmentOf The containment of every layer of the scenario, by layer id.
+ */
+export function buildHierarchy(
+  layerId: string,
+  index: IndexEntry[],
+  parentLayer: string | null,
+  childLayers: string[],
+  containmentOf: (layerId: string) => ContainmentFile['features'],
+): Record<string, HierarchyEntry> {
+  const out: Record<string, HierarchyEntry> = {};
+  const own = containmentOf(layerId);
+  for (const f of index) {
+    const children: Record<string, FeatureId[]> = {};
+    for (const child of childLayers) children[child] = [];
+    out[String(f.id)] = {
+      parent: parentLayer ? (own[String(f.id)]?.[parentLayer]?.primary ?? null) : null,
+      children,
+    };
+  }
+  for (const child of childLayers) {
+    for (const [childId, zones] of Object.entries(containmentOf(child))) {
+      const parent = zones[layerId]?.primary;
+      if (parent === null || parent === undefined) continue;
+      out[String(parent)]?.children[child]!.push(Number(childId));
+    }
+  }
+  for (const entry of Object.values(out)) {
+    for (const ids of Object.values(entry.children)) ids.sort((a, b) => a - b);
+  }
+  return out;
 }

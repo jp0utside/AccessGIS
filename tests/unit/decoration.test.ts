@@ -3,12 +3,22 @@
 
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { booleanPointInPolygon } from '@turf/turf';
 import { describe, expect, it } from 'vitest';
-import { LAYERS, titleCase } from '../../src/data/catalog';
+import {
+  SCENARIOS,
+  childLayersOf,
+  decorationDir,
+  layerDef,
+  parentLayerOf,
+  titleCase,
+  tractName,
+} from '../../src/data/catalog';
 import { DIRECTIONS } from '../../src/data/types';
 import type {
   ContainmentFile,
   ContextFile,
+  HierarchyFile,
   IndexEntry,
   IndexFile,
   LayerMeta,
@@ -21,11 +31,14 @@ import {
   connect,
   distanceM,
   hilbertIndex,
+  insidePoint,
   naturalNeighborPairs,
   pointAdjacency,
   trimLongPairs,
   offSectorDeg,
   sectorOf,
+  widestInsidePoint,
+  type PolyFeature,
 } from '../../scripts/decorate-lib';
 import { ringsToGeometry } from '../../scripts/esri-to-geojson';
 import { DATA_DIR } from './helpers';
@@ -39,14 +52,22 @@ const idOf = (layer: string, label: string): number => {
   return hit.id;
 };
 
-describe.each(LAYERS.map((l) => [l.id, l] as const))('decoration of %s', (layerId, def) => {
+// Decoration is per scenario: every layer of every scenario is checked in its own folder.
+const DECORATED = SCENARIOS.flatMap((scenario) =>
+  scenario.layerIds.map((id) => [scenario.id + ' / ' + id, scenario, layerDef(id)] as const),
+);
+
+describe.each(DECORATED)('decoration of %s', (_name, scenario, def) => {
+  const layerId = def.id;
+  const dir = decorationDir(scenario.id, layerId);
   const meta = read<LayerMeta>(layerId, 'meta.json');
-  const index = read<IndexFile>(layerId, 'index.json');
-  const order = read<OrderFile>(layerId, 'order.json');
-  const neighbors = read<NeighborsFile>(layerId, 'neighbors.json');
-  const containment = read<ContainmentFile>(layerId, 'containment.json');
-  const context = read<ContextFile>(layerId, 'context.json');
-  const salience = read<SalienceFile>(layerId, 'salience.json');
+  const index = read<IndexFile>(dir, 'index.json');
+  const order = read<OrderFile>(dir, 'order.json');
+  const neighbors = read<NeighborsFile>(dir, 'neighbors.json');
+  const containment = read<ContainmentFile>(dir, 'containment.json');
+  const context = read<ContextFile>(dir, 'context.json');
+  const salience = read<SalienceFile>(dir, 'salience.json');
+  const hierarchy = read<HierarchyFile>(dir, 'hierarchy.json');
   const ids = index.features.map((f) => f.id);
 
   it('snapshot matches the documented count', () => {
@@ -66,6 +87,18 @@ describe.each(LAYERS.map((l) => [l.id, l] as const))('decoration of %s', (layerI
     expect(meta.attribution).toBe('County of San Mateo');
     expect(meta.sourceUrl).toBe(def.url);
     expect(meta.snapshotDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it('the label point of every area is strictly inside the area, never on its border', () => {
+    if (def.geometry !== 'polygon') return;
+    const shapes = read<{ features: PolyFeature[] }>(layerId, 'features.geojson').features;
+    const byId = new Map(shapes.map((f) => [Number(f.id), f]));
+    for (const f of index.features) {
+      expect(
+        booleanPointInPolygon(f.point, byId.get(f.id)!, { ignoreBoundary: true }),
+        f.label,
+      ).toBe(true);
+    }
   });
 
   it('every feature has an order entry and belongs to exactly one cell', () => {
@@ -156,9 +189,9 @@ describe.each(LAYERS.map((l) => [l.id, l] as const))('decoration of %s', (layerI
         const back = seq.prev[String(nextId)]!;
         expect(back.distanceM).toBeCloseTo(hop.distanceM, 0);
         if (hop.distanceM > 1) {
-          expect(
-            Math.abs(hop.bearingDeg - bearingDeg(points.get(id)!, points.get(nextId)!)),
-          ).toBeLessThan(0.11);
+          // Compared round the circle: 359.96 degrees rounds to 0.
+          const off = Math.abs(hop.bearingDeg - bearingDeg(points.get(id)!, points.get(nextId)!));
+          expect(Math.min(off, 360 - off)).toBeLessThan(0.11);
         }
       });
     }
@@ -270,7 +303,10 @@ describe.each(LAYERS.map((l) => [l.id, l] as const))('decoration of %s', (layerI
   });
 
   it('containment covers every other zone layer and context names match it', () => {
-    const zoneLayers = LAYERS.filter((l) => l.geometry === 'polygon' && l.id !== layerId);
+    const zoneLayers = scenario.layerIds
+      .map(layerDef)
+      .filter((l) => l.geometry === 'polygon' && l.id !== layerId);
+    const has = (id: string): boolean => scenario.layerIds.includes(id) && id !== layerId;
     for (const id of ids) {
       const hits = containment.features[String(id)];
       expect(hits).toBeDefined();
@@ -280,15 +316,110 @@ describe.each(LAYERS.map((l) => [l.id, l] as const))('decoration of %s', (layerI
         if (hit!.primary !== null) expect(hit!.ids[0]).toBe(hit!.primary);
       }
       const ctx = context.features[String(id)]!;
-      if (layerId !== 'cities') expect(ctx.city?.id ?? null).toBe(hits!['cities']!.primary);
-      if (layerId !== 'supervisor-districts')
-        expect(ctx.district?.id ?? null).toBe(hits!['supervisor-districts']!.primary);
+      expect(ctx.city?.id ?? null).toBe(has('cities') ? hits!['cities']!.primary : null);
+      expect(ctx.district?.id ?? null).toBe(
+        has('supervisor-districts') ? hits!['supervisor-districts']!.primary : null,
+      );
+    }
+  });
+
+  it('hierarchy: a child belongs to the zone that holds its label point, and links are mutual', () => {
+    const parentLayer = parentLayerOf(scenario, layerId);
+    const childLayers = childLayersOf(scenario, layerId);
+    expect(hierarchy).toMatchObject({ scenario: scenario.id, parentLayer, childLayers });
+    expect(Object.keys(hierarchy.features).sort()).toEqual(ids.map(String).sort());
+    for (const id of ids) {
+      const entry = hierarchy.features[String(id)]!;
+      // The parent is the smallest zone of the parent layer that holds the label point.
+      expect(entry.parent).toBe(
+        parentLayer ? containment.features[String(id)]![parentLayer]!.primary : null,
+      );
+      expect(Object.keys(entry.children)).toEqual(childLayers);
+    }
+    // Each child is listed by exactly the parent it names, and by no other.
+    for (const child of childLayers) {
+      const dirOfChild = decorationDir(scenario.id, child);
+      const childIds = read<IndexFile>(dirOfChild, 'index.json').features.map((f) => f.id);
+      const childContainment = read<ContainmentFile>(dirOfChild, 'containment.json');
+      const listed = new Map<number, number>();
+      for (const [parent, entry] of Object.entries(hierarchy.features)) {
+        for (const id of entry.children[child]!) {
+          expect(listed.has(id), child + ' ' + id + ' has two parents').toBe(false);
+          listed.set(id, Number(parent));
+        }
+      }
+      for (const id of childIds) {
+        expect(listed.get(id) ?? null, child + ' ' + id).toBe(
+          childContainment.features[String(id)]![layerId]!.primary,
+        );
+      }
     }
   });
 
   it('salience ranks every feature once', () => {
     expect([...salience.order].sort((a, b) => a - b)).toEqual([...ids].sort((a, b) => a - b));
     salience.order.forEach((id, i) => expect(salience.ranks[String(id)]).toBe(i + 1));
+  });
+});
+
+describe('hierarchy, checked against other facts', () => {
+  const hierarchyOf = (layer: string) => read<HierarchyFile>(layer, 'hierarchy.json').features;
+  const labels = (layer: string, list: number[]): string[] => {
+    const byId = new Map(read<IndexFile>(layer, 'index.json').features.map((f) => [f.id, f.label]));
+    return list.map((id) => byId.get(id)!);
+  };
+
+  it('starter: districts hold cities and zip areas; zones hold the points inside them', () => {
+    const districts = hierarchyOf('supervisor-districts');
+    const cities = Object.values(districts).flatMap((d) => d.children['cities']!);
+    const zips = Object.values(districts).flatMap((d) => d.children['zip-areas']!);
+    // Every city and every zip code area is in exactly one district.
+    expect(cities).toHaveLength(55);
+    expect(new Set(cities).size).toBe(55);
+    expect(zips).toHaveLength(33);
+    const belmont = idOf('cities', 'Belmont');
+    expect(
+      labels('libraries', hierarchyOf('cities')[String(belmont)]!.children['libraries']!),
+    ).toEqual(['Belmont Library']);
+    expect(hierarchyOf('libraries')[String(idOf('libraries', 'Belmont Library'))]!.parent).toBe(
+      belmont,
+    );
+    // A zip code point's parent is its zip code area.
+    const point = idOf('zip-points', 'Zip 94002, Belmont');
+    expect(labels('zip-areas', [hierarchyOf('zip-points')[String(point)]!.parent!])).toEqual([
+      'Zip 94002, Belmont',
+    ]);
+    // 20 Caltrain stations are outside the county, so they are in no city.
+    const stations = Object.values(hierarchyOf('caltrain-stations'));
+    expect(stations.filter((s) => s.parent === null)).toHaveLength(20);
+  });
+
+  it('nested: the label point rule gives every block group the tract its census id names', () => {
+    const tracts = new Map(
+      read<IndexFile>('census-tracts', 'index.json').features.map((f) => [f.id, f]),
+    );
+    const groups = read<IndexFile>('block-groups', 'index.json').features;
+    const parents = hierarchyOf('block-groups');
+    for (const group of groups) {
+      const tract = tracts.get(parents[String(group.id)]!.parent!);
+      expect(tract, group.label).toBeDefined();
+      // An independent check: a block group's census id starts with its tract's.
+      expect(String(group.properties.GEOID).startsWith(String(tract!.properties.GEOID))).toBe(true);
+      expect(group.label.endsWith(', tract ' + tract!.label.replace('Tract ', ''))).toBe(true);
+    }
+    // Every tract has at least one block group, and together they hold all 499.
+    const counts = Object.values(hierarchyOf('census-tracts')).map(
+      (t) => t.children['block-groups']!.length,
+    );
+    expect(Math.min(...counts)).toBeGreaterThanOrEqual(1);
+    expect(counts.reduce((a, b) => a + b, 0)).toBe(499);
+  });
+
+  it('tract codes are written the census way', () => {
+    expect(tractName('600100')).toBe('6001');
+    expect(tractName('601902')).toBe('6019.02');
+    expect(tractName('013800')).toBe('138');
+    expect(tractName('odd')).toBe('odd');
   });
 });
 
@@ -422,6 +553,98 @@ describe('adjacency helpers', () => {
     expect(two.adjacent.get(1)!.map((l) => l.id)).toEqual([2]);
     const same = pointAdjacency([entry(1, 0, 0), entry(2, 0, 0), entry(3, 0.01, 0)]);
     for (const id of [1, 2, 3]) expect(same.adjacent.get(id)!.length).toBeGreaterThan(0);
+  });
+});
+
+describe('label points', () => {
+  const polygon = (rings: number[][][]): PolyFeature => ({
+    type: 'Feature',
+    properties: {},
+    geometry: { type: 'Polygon', coordinates: rings },
+  });
+  // A U shape: its center of mass is in the gap between the two arms.
+  const u = polygon([
+    [
+      [0, 0],
+      [9, 0],
+      [9, 9],
+      [6, 9],
+      [6, 3],
+      [3, 3],
+      [3, 9],
+      [0, 9],
+      [0, 0],
+    ],
+  ]);
+
+  it('a point is its own label point; a convex area uses its center of mass', () => {
+    expect(
+      insidePoint({
+        type: 'Feature',
+        properties: {},
+        geometry: { type: 'Point', coordinates: [1.5, 2.5] },
+      }),
+    ).toEqual([1.5, 2.5]);
+    const square = polygon([
+      [
+        [0, 0],
+        [4, 0],
+        [4, 4],
+        [0, 4],
+        [0, 0],
+      ],
+    ]);
+    expect(insidePoint(square)).toEqual([2, 2]);
+  });
+
+  it('an area whose center of mass is outside it gets a point well inside, not on the border', () => {
+    const point = insidePoint(u);
+    expect(booleanPointInPolygon(point, u, { ignoreBoundary: true })).toBe(true);
+    // The middle of the widest stretch: the base of the U, which is 9 wide.
+    expect(point[0]).toBeCloseTo(4.5, 6);
+    expect(point[1]).toBeLessThan(3);
+  });
+
+  it('holes are respected, and the largest part of a multi-part area is used', () => {
+    const ring = polygon([
+      [
+        [0, 0],
+        [10, 0],
+        [10, 10],
+        [0, 10],
+        [0, 0],
+      ],
+      [
+        [1, 1],
+        [1, 9],
+        [9, 9],
+        [9, 1],
+        [1, 1],
+      ],
+    ]);
+    const inRing = widestInsidePoint(ring)!;
+    expect(booleanPointInPolygon(inRing, ring, { ignoreBoundary: true })).toBe(true);
+    const parts: PolyFeature = {
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'MultiPolygon',
+        coordinates: [
+          [
+            [
+              [0, 0],
+              [1, 0],
+              [1, 1],
+              [0, 1],
+              [0, 0],
+            ],
+          ],
+          u.geometry.coordinates as number[][][],
+        ],
+      },
+    };
+    expect(widestInsidePoint(parts)![0]).toBeCloseTo(4.5, 6);
+    expect(widestInsidePoint(polygon([[]]))).toBeNull();
   });
 });
 

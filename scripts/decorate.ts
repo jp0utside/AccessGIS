@@ -1,17 +1,28 @@
 // Layer decoration: reads public/data/<layer>/features.geojson and writes the decoration files
-// beside it (docs/DESIGN.md section 4). Run with: npm run decorate
+// (docs/DESIGN.md section 4). Run with: npm run decorate   (or: npx tsx scripts/decorate.ts
+// <scenario-id> ...  to decorate only some scenarios)
 //
-// Writes per layer: index.json, neighbors.json, order.json, containment.json, context.json,
-// salience.json, around.json. These files are build output: never edit them by hand.
+// Writes per layer and scenario: index.json, neighbors.json, order.json, containment.json,
+// context.json, salience.json, around.json, hierarchy.json. Decoration depends on the other
+// layers of the scenario, so a layer used by two scenarios is decorated once for each
+// (decorationDir in src/data/catalog.ts). These files are build output: never edit them by hand.
 
-import { readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { LAYERS, SCENARIOS, layerDef } from '../src/data/catalog';
+import {
+  SCENARIOS,
+  childLayersOf,
+  decorationDir,
+  layerDef,
+  parentLayerOf,
+} from '../src/data/catalog';
 import type {
   AroundFile,
   ContainmentFile,
   ContextFile,
+  HierarchyFile,
   IndexEntry,
   IndexFile,
   LayerMeta,
@@ -22,6 +33,7 @@ import type {
 import {
   AROUND_COUNT,
   buildContext,
+  buildHierarchy,
   buildIndex,
   buildOrder,
   buildSalience,
@@ -50,15 +62,34 @@ async function readJSON<T>(file: string): Promise<T> {
   return JSON.parse(await readFile(file, 'utf8')) as T;
 }
 
-async function writeJSON(layerId: string, name: string, value: unknown): Promise<void> {
-  await writeFile(path.join(DATA_ROOT, layerId, name), JSON.stringify(value) + '\n');
+/** Files larger than this are too large to load in a browser without a second thought. */
+const LARGE_FILE_BYTES = 3 * 1024 * 1024;
+
+async function writeJSON(dir: string, name: string, value: unknown): Promise<number> {
+  const file = path.join(DATA_ROOT, dir, name);
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify(value) + '\n');
+  return (await stat(file)).size;
 }
+
+const kb = (bytes: number): string => (bytes / 1024).toFixed(0) + ' KB';
 
 async function main(): Promise<void> {
   const started = Date.now();
+  const only = process.argv.slice(2);
+  const scenarios = only.length ? SCENARIOS.filter((s) => only.includes(s.id)) : SCENARIOS;
+  if (scenarios.length === 0) {
+    console.error(`No matching scenarios. Known ids: ${SCENARIOS.map((s) => s.id).join(', ')}`);
+    process.exit(1);
+  }
   const loaded = new Map<string, Loaded>();
-  for (const def of LAYERS) {
+  for (const id of new Set(scenarios.flatMap((s) => s.layerIds))) {
+    const def = layerDef(id);
     const dir = path.join(DATA_ROOT, def.id);
+    if (!existsSync(path.join(dir, 'features.geojson'))) {
+      console.error(`No snapshot for ${id}. Run: npx tsx scripts/snapshot.ts ${id}`);
+      process.exit(1);
+    }
     const meta = await readJSON<LayerMeta>(path.join(dir, 'meta.json'));
     const fc = await readJSON<{ features: AnyFeature[] }>(path.join(dir, 'features.geojson'));
     const features = fc.features.filter((f) => f.geometry);
@@ -66,8 +97,11 @@ async function main(): Promise<void> {
   }
 
   // Decoration is per scenario: zones and named points come from the scenario's other layers.
-  for (const scenario of SCENARIOS) {
+  for (const scenario of scenarios) {
+    const scenarioStarted = Date.now();
+    console.log(`\nScenario ${scenario.id}`);
     const layers = scenario.layerIds.map((id) => loaded.get(id)!);
+    const containmentOf = new Map<string, ContainmentFile['features']>();
     const zones = new Map<string, ZoneLayer>();
     for (const l of layers) {
       if (layerDef(l.id).geometry === 'polygon') {
@@ -111,6 +145,7 @@ async function main(): Promise<void> {
       const links = [...adjacency.adjacent.values()];
       const bridges = links.flat().filter((link) => link.via === 'bridge').length / 2;
 
+      const dir = decorationDir(scenario.id, l.id);
       const containment: ContainmentFile = { ...base, features: {} };
       for (const f of l.index) containment.features[String(f.id)] = {};
       for (const zone of zones.values()) {
@@ -118,6 +153,7 @@ async function main(): Promise<void> {
         const hits = containmentIn(l.index, l.features, zone);
         for (const [fid, hit] of Object.entries(hits)) containment.features[fid]![zone.id] = hit;
       }
+      containmentOf.set(l.id, containment.features);
 
       const context: ContextFile = {
         ...base,
@@ -151,25 +187,62 @@ async function main(): Promise<void> {
         for (const [fid, list] of Object.entries(nearest)) around.features[fid]![other.id] = list;
       }
 
-      await writeJSON(l.id, 'around.json', around);
-      await writeJSON(l.id, 'index.json', index);
-      await writeJSON(l.id, 'neighbors.json', neighbors);
-      await writeJSON(l.id, 'order.json', order);
-      await writeJSON(l.id, 'containment.json', containment);
-      await writeJSON(l.id, 'context.json', context);
-      await writeJSON(l.id, 'salience.json', salience);
+      const sizes: [string, number][] = [
+        ['around.json', await writeJSON(dir, 'around.json', around)],
+        ['index.json', await writeJSON(dir, 'index.json', index)],
+        ['neighbors.json', await writeJSON(dir, 'neighbors.json', neighbors)],
+        ['order.json', await writeJSON(dir, 'order.json', order)],
+        ['containment.json', await writeJSON(dir, 'containment.json', containment)],
+        ['context.json', await writeJSON(dir, 'context.json', context)],
+        ['salience.json', await writeJSON(dir, 'salience.json', salience)],
+      ];
 
       const noNeighbor = Object.values(neighbors.features).filter(
         (n) => Object.keys(n.sectors).length === 0,
       ).length;
+      const total = sizes.reduce((sum, [, size]) => sum + size, 0);
       console.log(
         `${l.id.padEnd(22)} features=${l.index.length} cells=${order.cells.length} ` +
           `largestCell=${Math.max(...order.cells.map((c) => c.featureIds.length))} ` +
           `withoutNeighbors=${noNeighbor} arrows=${Math.min(...links.map((x) => x.length))}-` +
           `${Math.max(...links.map((x) => x.length))} bridges=${bridges} ` +
-          `salience=${salience.basis} (${Date.now() - t0} ms)`,
+          `salience=${salience.basis} files=${kb(total)} (${Date.now() - t0} ms)`,
+      );
+      for (const [name, size] of sizes) {
+        if (size > LARGE_FILE_BYTES) {
+          console.warn(`  LARGE: ${dir}/${name} is ${(size / 1024 / 1024).toFixed(1)} MB`);
+        }
+      }
+    }
+
+    // Hierarchy needs the containment of every layer, so it is written last.
+    for (const l of layers) {
+      const parentLayer = parentLayerOf(scenario, l.id);
+      const childLayers = childLayersOf(scenario, l.id);
+      const hierarchy: HierarchyFile = {
+        layer: l.id,
+        snapshotDate: l.meta.snapshotDate,
+        scenario: scenario.id,
+        parentLayer,
+        childLayers,
+        features: buildHierarchy(
+          l.id,
+          l.index,
+          parentLayer,
+          childLayers,
+          (id) => containmentOf.get(id) ?? {},
+        ),
+      };
+      await writeJSON(decorationDir(scenario.id, l.id), 'hierarchy.json', hierarchy);
+      const entries = Object.values(hierarchy.features);
+      const orphans = parentLayer ? entries.filter((e) => e.parent === null).length : 0;
+      console.log(
+        `${l.id.padEnd(22)} hierarchy: parent=${parentLayer ?? 'none'}` +
+          (parentLayer ? ` withoutParent=${orphans}` : '') +
+          ` children=${childLayers.join(', ') || 'none'}`,
       );
     }
+    console.log(`Scenario ${scenario.id}: ${((Date.now() - scenarioStarted) / 1000).toFixed(1)} s`);
   }
   console.log(`Done in ${((Date.now() - started) / 1000).toFixed(1)} s`);
 }

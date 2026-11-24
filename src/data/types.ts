@@ -191,6 +191,27 @@ export interface SalienceFile {
   ranks: Record<string, number>;
 }
 
+/**
+ * hierarchy.json: parent and child links between the layers of a scenario. A child belongs to
+ * the parent feature that contains its label point (the smallest one, where zones overlap).
+ */
+export interface HierarchyEntry {
+  /** The feature of the parent layer this feature belongs to, or null. */
+  parent: FeatureId | null;
+  /** Child layer id, then the ids of this feature's children in that layer. */
+  children: Record<string, FeatureId[]>;
+}
+export interface HierarchyFile {
+  layer: string;
+  snapshotDate: string;
+  scenario: string;
+  /** The layer that `parent` ids are in, or null when this layer has no parent layer. */
+  parentLayer: string | null;
+  /** The layers that `children` ids are in. */
+  childLayers: string[];
+  features: Record<string, HierarchyEntry>;
+}
+
 /** Everything the app holds for one layer. */
 export interface LayerData {
   meta: LayerMeta;
@@ -201,6 +222,7 @@ export interface LayerData {
   context: ContextFile;
   salience: SalienceFile;
   around: AroundFile;
+  hierarchy: HierarchyFile;
 }
 
 export interface ScenarioData {
