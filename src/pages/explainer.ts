@@ -1,6 +1,6 @@
 // "/modes/<mode-id>?scenario=<id>": what a mode is, its keys, and the way into the stage.
 
-import { scenarioDef } from '../data/catalog';
+import { SCENARIOS, scenarioDef } from '../data/catalog';
 import type { InputProfileId } from '../commands/types';
 import { PROFILES } from '../input/profiles';
 import type { Mode } from '../modes/types';
@@ -113,7 +113,25 @@ export function renderExplainer(root: HTMLElement, mode: Mode, scenarioId: strin
     ...PROFILES.map((p) => keyTable(mode, p.id)),
     h('h2', {}, 'Commands this mode uses'),
     h('p', {}, h('code', {}, mode.commands.join(', '))),
-    h('h2', {}, 'Scenario'),
-    h('p', {}, scenario.label + '.'),
+    h('h2', {}, 'Scenarios'),
+    h(
+      'p',
+      {},
+      'A scenario is a fixed set of layers. This page and its test stage use the scenario ',
+      'marked as current.',
+    ),
+    h(
+      'ul',
+      { 'data-testid': 'scenarios' },
+      SCENARIOS.map((s) =>
+        h(
+          'li',
+          {},
+          s.id === scenario.id
+            ? h('strong', {}, s.label + ' (current)')
+            : h('a', { href: modeUrl(mode.id, s.id) }, s.label),
+        ),
+      ),
+    ),
   );
 }

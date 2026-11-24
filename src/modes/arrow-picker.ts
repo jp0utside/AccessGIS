@@ -57,7 +57,7 @@ const BINDINGS: Binding[] = [
   key('ArrowLeft', 'arrow.prev', PREV_KEYS, 'Previous arrow'),
   key('ArrowUp', 'arrow.prev', PREV_KEYS, 'Previous arrow'),
   key('Enter', 'arrow.go', 'Enter', 'Go to the place the arrow points to'),
-  ...commonKeyboardBindings({ zoomKeys: true }),
+  ...commonKeyboardBindings({ zoomKeys: true, zones: true }),
   {
     profile: 'switch2',
     input: 'switch1',
@@ -384,6 +384,13 @@ export function createArrowPickerMode(): Mode {
         });
         break;
       }
+      case 'level':
+        // Up or down the hierarchy: the same landing as after an arrow, on the other layer.
+        resetScroll();
+        ctx!.surface.clear();
+        ctx!.surface.setFocusLayer(result.layerId);
+        showLanding(result.to, null);
+        break;
       case 'layerChanged':
         resetScroll();
         renderCore(result, ctx!);
@@ -423,6 +430,8 @@ export function createArrowPickerMode(): Mode {
       'arrow.next',
       'arrow.prev',
       'arrow.go',
+      'focus.parent',
+      'focus.child',
       'view.zoom',
       'view.fitFocus',
     ],
@@ -453,6 +462,11 @@ export function createArrowPickerMode(): Mode {
                 verbosity,
               )
             : announceCore(result, c, mode);
+        case 'level': {
+          // The level, then how many arrows lead on from the new place.
+          const head = announceCore(result, c, mode) ?? '';
+          return verbosity === 'brief' ? head : head + ' ' + arrowCountText(arrows().length);
+        }
         case 'layerChanged': {
           const head = announceCore(result, c, mode) ?? '';
           if (!result.focus) return head;

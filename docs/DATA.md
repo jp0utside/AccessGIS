@@ -13,6 +13,20 @@ All layers below are public items on the County of San Mateo ArcGIS portal (smcm
 | `supervisor-districts` | Supervisor Districts | A1 lookup zones (context) | Polygon | 5 | District, Supervisor, LandArea | https://services.arcgis.com/yq3FgOI44hYHAFVZ/arcgis/rest/services/Supervisor_Districts/FeatureServer/0 |
 | `cities` | City Boundaries SMC | A3 overlapping zones (context) | Polygon | 55 | ABBREVIATION, COMMONNAME, NAME, UNINCORPORATED | https://services.arcgis.com/yq3FgOI44hYHAFVZ/arcgis/rest/services/City_Boundaries_SMC/FeatureServer/0 |
 
+## Later scenario layers
+
+Added in Milestone 3, snapshotted on 2026-11-24. Counts match the services.
+
+| Layer id | Name | Scenario | Geometry | Features | Fields used | Service layer URL |
+| --- | --- | --- | --- | --- | --- | --- |
+| `census-tracts` | Census Tracts | `nested` | Polygon | 173 | TRACTCE, GEOID | https://services.arcgis.com/yq3FgOI44hYHAFVZ/arcgis/rest/services/Census_Tracts/FeatureServer/0 |
+| `block-groups` | Census Block Groups | `nested` | Polygon | 499 | BLKGRPCE, TRACTCE, GEOID | https://services.arcgis.com/yq3FgOI44hYHAFVZ/arcgis/rest/services/Census_Block_Groups/FeatureServer/0 |
+
+Notes:
+
+- Tract labels are built from `TRACTCE` the census way: `600100` is "Tract 6001", `601902` is "Tract 6019.02". A block group is "Block group 2, tract 6019.02".
+- A block group's census id (`GEOID`) starts with its tract's. The lab does not use that to link them: it uses the label point rule (docs/DESIGN.md section 4), and a test checks the rule against the ids.
+
 ## Snapshot procedure
 
 1. Query each layer with `<url>/query?where=1=1&outFields=*&outSR=4326&f=geojson`, paging with `resultOffset` and `resultRecordCount` (the services cap one request at 2,000 features).

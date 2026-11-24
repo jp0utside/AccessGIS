@@ -48,6 +48,24 @@ export class Session {
     return this.layerOf(layerId).order.sequences[this.orderKind];
   }
 
+  /** Ids of one layer put in that layer's current order. */
+  inOrder(ids: readonly FeatureId[], layerId = this.layerId): FeatureId[] {
+    const at = new Map(this.sequence(layerId).order.map((id, i) => [id, i]));
+    return [...ids].sort((a, b) => (at.get(a) ?? 0) - (at.get(b) ?? 0));
+  }
+
+  /**
+   * The children of a feature in each child layer that has some, in the scenario's order of
+   * child layers. Read from hierarchy.json.
+   */
+  childrenOf(id: FeatureId, layerId = this.layerId): { layerId: string; ids: FeatureId[] }[] {
+    const hierarchy = this.layerOf(layerId).hierarchy;
+    const entry = hierarchy.features[String(id)];
+    return hierarchy.childLayers
+      .map((child) => ({ layerId: child, ids: entry?.children[child] ?? [] }))
+      .filter((c) => c.ids.length > 0);
+  }
+
   /** The ids focus.next and focus.prev move through. */
   orderIds(): FeatureId[] {
     return this.scope ?? this.sequence().order;

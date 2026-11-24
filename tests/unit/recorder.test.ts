@@ -86,7 +86,7 @@ describe('session recorder', () => {
     expect(events[4]).toMatchObject({ changed: { verbosity: 'brief', debounceMs: 0 } });
     // A menu result is kept without the whole list of rows.
     const menu = events[5] as Extract<RecordedEvent, { type: 'command' }>;
-    expect(menu.result).toMatchObject({ kind: 'menu', menu: { itemCount: 9, on: 'Describe' } });
+    expect(menu.result).toMatchObject({ kind: 'menu', menu: { itemCount: 11, on: 'Describe' } });
     expect((menu.result as { menu: object }).menu).not.toHaveProperty('items');
     // Stopping ends the recording; later events are not added.
     recorder.stop();

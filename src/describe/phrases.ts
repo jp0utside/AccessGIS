@@ -355,6 +355,10 @@ const BLOCKED_TEXT: Record<BlockedReason, string> = {
   'menu-closed': 'The menu is closed.',
   'not-scanning': 'Scanning is only used with one switch.',
   'cannot-pin': 'This item cannot be pinned.',
+  'no-parent-layer': 'There is no larger zone above this layer.',
+  'no-parent': 'This place is not inside a larger zone here.',
+  'no-child-layer': 'Nothing is inside the places of this layer here.',
+  'no-children': 'Nothing is inside this place.',
 };
 
 type Blocked = Extract<CommandResult, { kind: 'blocked' }>;
@@ -363,7 +367,60 @@ export function blockedText(result: Blocked): string {
   if (result.reason === 'no-neighbor' && result.direction) {
     return 'Nothing to the ' + directionWord(result.direction) + '.';
   }
+  // Zone navigation: name the place and the kind of zone when the result gives them.
+  if (result.reason === 'no-parent' && result.about && result.noun) {
+    return result.about + ' is not inside any ' + result.noun.one + '.';
+  }
+  if (result.reason === 'no-children' && result.about) {
+    return 'Nothing is inside ' + result.about + '.';
+  }
+  if (result.reason === 'no-parent-layer' && result.noun) {
+    return 'There is no larger zone above the ' + result.noun.many + '.';
+  }
+  if (result.reason === 'no-child-layer' && result.noun) {
+    return 'Nothing is inside the ' + result.noun.many + ' here.';
+  }
   return BLOCKED_TEXT[result.reason];
+}
+
+type Level = Extract<CommandResult, { kind: 'level' }>;
+
+/**
+ * A move up or down the hierarchy, with its level.
+ * At the top: "District 3, 2 of 5 supervisor districts."
+ * Below it: "Belmont, city or community, 1 of 4 in District 3."
+ * At the full level, what is inside is added: "Inside: 3 libraries and 1 Caltrain station."
+ */
+export function levelText(result: Level, verbosity: Verbosity): string {
+  const { to, position, within } = result;
+  if (verbosity === 'brief') return to.label;
+  const head = within
+    ? to.label +
+      ', ' +
+      result.noun.one +
+      ', ' +
+      position.index +
+      ' of ' +
+      position.total +
+      ' in ' +
+      within.label +
+      '.'
+    : to.label + ', ' + position.index + ' of ' + position.total + ' ' + result.noun.many + '.';
+  const parts = [head];
+  // Going in: say what else the zone holds, so the other layers are not a secret.
+  if (result.also.length) {
+    parts.push(
+      'Also inside ' +
+        result.from.label +
+        ': ' +
+        joinList(result.also.map((c) => countNoun(c.count, c.noun))) +
+        '.',
+    );
+  }
+  if (verbosity === 'full' && result.inside.length) {
+    parts.push('Inside: ' + joinList(result.inside.map((c) => countNoun(c.count, c.noun))) + '.');
+  }
+  return parts.join(' ');
 }
 
 type View = Extract<CommandResult, { kind: 'view' }>;

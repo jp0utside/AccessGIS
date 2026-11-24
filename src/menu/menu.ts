@@ -14,7 +14,7 @@ import type {
 } from '../commands/types';
 import { layerDef } from '../data/catalog';
 import { ORDER_KINDS } from '../data/types';
-import { secondsText } from '../describe/phrases';
+import { capitalize, secondsText } from '../describe/phrases';
 import { PROFILES } from '../input/profiles';
 import { timingIsOn } from '../input/timing';
 import type { Session } from '../session/session';
@@ -69,6 +69,8 @@ export interface MenuDeps {
 export interface ModeMenuHooks {
   /** Commands of the mode, shown first on the main page. */
   items?(): MenuItemDef[];
+  /** True when the running mode exposes a command. The menu only offers those. */
+  exposes?(command: CommandId): boolean;
   /** One-switch scan state, or null when the scan is not in use. */
   scanState?(): 'running' | 'paused' | null;
 }
@@ -101,7 +103,7 @@ export function nextOption<T>(options: readonly T[], current: T): T {
 
 const offOr = (ms: number): string => (ms === 0 ? 'Off' : secondsText(ms));
 
-const BUILT_IN_PAGES = ['main', 'layers', 'around', 'settings', 'timing', 'pins'];
+const BUILT_IN_PAGES = ['main', 'layers', 'around', 'children', 'settings', 'timing', 'pins'];
 
 const BACK: MenuItemDef = { id: 'back', label: 'Back', act: { type: 'back' } };
 
@@ -205,6 +207,23 @@ export class MenuController {
         act: { type: 'page', page: 'around' },
       },
       command('inside', 'Inside which zones', 'info.containedBy'),
+      // Zone navigation, in the modes that expose it. Where a zone holds more than one kind of
+      // thing, "Go inside" opens a page to choose which.
+      ...(this.hooks.exposes?.('focus.parent')
+        ? [command('up', 'Go up to the zone this is in', 'focus.parent')]
+        : []),
+      ...(this.hooks.exposes?.('focus.child')
+        ? [
+            this.childChoices().length > 1
+              ? ({
+                  id: 'into',
+                  label: 'Go inside this zone',
+                  pinnable: true,
+                  act: { type: 'page', page: 'children' },
+                } satisfies MenuItemDef)
+              : command('into', 'Go inside this zone', 'focus.child'),
+          ]
+        : []),
       {
         id: 'layer',
         label: 'Change layer',
@@ -233,6 +252,12 @@ export class MenuController {
       { id: 'close', label: 'Close the menu', act: { type: 'close' } },
       command('leave', embedded ? 'Leave the map' : 'Leave the stage', 'mode.exit'),
     ];
+  }
+
+  /** The child layers that have something inside the focused feature. */
+  private childChoices(): { layerId: string; ids: number[] }[] {
+    const { session } = this.deps;
+    return session.focusId === null ? [] : session.childrenOf(session.focusId);
   }
 
   private settingsItems(): MenuItemDef[] {
@@ -447,6 +472,20 @@ export class MenuController {
               id: 'around:' + layerId,
               label: 'Nearby ' + layerDef(layerId).noun.many,
               act: { type: 'command', command: 'info.around', args: { layerId } },
+            })),
+          ],
+        };
+      case 'children':
+        return {
+          title: 'Go inside this zone',
+          pinnedCount: 0,
+          items: [
+            BACK,
+            ...this.childChoices().map((child): MenuItemDef => ({
+              id: 'into:' + child.layerId,
+              label: capitalize(layerDef(child.layerId).noun.many),
+              value: String(child.ids.length),
+              act: { type: 'command', command: 'focus.child', args: { layerId: child.layerId } },
             })),
           ],
         };

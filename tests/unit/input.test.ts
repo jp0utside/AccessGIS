@@ -643,6 +643,8 @@ describe('command menu', () => {
       'where',
       'around',
       'inside',
+      'up',
+      'into',
       'layer',
       'settings',
       'help',
@@ -654,6 +656,8 @@ describe('command menu', () => {
       'Where am I',
       'What is around',
       'Inside which zones',
+      'Go up to the zone this is in',
+      'Go inside this zone',
       'Change layer',
       'Settings',
       'Help',
@@ -666,14 +670,14 @@ describe('command menu', () => {
     await atBelmont();
     h.press('m');
     expect(lastResult()).toMatchObject({ kind: 'menu', action: 'opened' });
-    expect(h.lastSaid()).toBe('Command menu. Describe. 1 of 9.');
+    expect(h.lastSaid()).toBe('Command menu. Describe. 1 of 11.');
     // While the menu is open the mode's own keys are the menu's.
     h.press('ArrowRight');
     expect(lastEntry().command).toBe('menu.next');
-    expect(h.lastSaid()).toBe('Where am I. 2 of 9.');
+    expect(h.lastSaid()).toBe('Where am I. 2 of 11.');
     h.press('ArrowUp');
     h.press('ArrowUp');
-    expect(h.lastSaid()).toBe('Leave the stage. 9 of 9.');
+    expect(h.lastSaid()).toBe('Leave the stage. 11 of 11.');
     h.press('ArrowDown');
     h.press('ArrowDown');
     h.press('Enter');
@@ -1017,9 +1021,9 @@ describe('command menu', () => {
     h.press('Enter');
     h.press('Enter');
     expect(lastResult()).toMatchObject({ kind: 'menu', action: 'opened' });
-    expect(h.lastSaid()).toBe('Command menu. Back to the cells. 1 of 10.');
+    expect(h.lastSaid()).toBe('Command menu. Back to the cells. 1 of 12.');
     h.press(' ');
-    expect(h.lastSaid()).toBe('Describe. 2 of 10.');
+    expect(h.lastSaid()).toBe('Describe. 2 of 12.');
     h.press('Enter');
     expect(lastResult()).toMatchObject({ kind: 'described' });
     h.press('Enter');

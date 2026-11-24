@@ -152,7 +152,12 @@ export type BlockedReason =
   | 'bad-arguments'
   | 'menu-closed'
   | 'not-scanning'
-  | 'cannot-pin';
+  | 'cannot-pin'
+  // Zone navigation (focus.parent, focus.child).
+  | 'no-parent-layer'
+  | 'no-parent'
+  | 'no-child-layer'
+  | 'no-children';
 
 interface Base {
   command: CommandId;
@@ -179,7 +184,35 @@ export type CommandResult =
       /** How many ways lead on from the new place (arrows in the arrow picker). */
       choices?: number;
     })
-  | (Base & { kind: 'blocked'; reason: BlockedReason; direction?: Direction8 })
+  | (Base & {
+      kind: 'blocked';
+      reason: BlockedReason;
+      direction?: Direction8;
+      /** The place the command was about, when the text should name it. */
+      about?: string;
+      /** The kind of thing that was missing, when the text should name it. */
+      noun?: Noun;
+    })
+  | (Base & {
+      // focus.parent and focus.child: the focus moved to another layer of the hierarchy.
+      kind: 'level';
+      direction: 'up' | 'down';
+      from: FeatureFacts;
+      to: FeatureFacts;
+      layerId: string;
+      layerName: string;
+      noun: Noun;
+      /** Where `to` is among its siblings, or in its whole layer when it has no parent. */
+      position: { index: number; total: number };
+      /** The zone `to` and its siblings are in, or null at the top level. */
+      within: FeatureFacts | null;
+      /** What is inside `to`, per child layer that has something. */
+      inside: { layerId: string; noun: Noun; count: number }[];
+      /** focus.child only: what else is inside the zone that was left, in other layers. */
+      also: { layerId: string; noun: Noun; count: number }[];
+      /** How many ways lead on from the new place (arrows in the arrow picker). */
+      choices?: number;
+    })
   | (Base & { kind: 'described'; feature: FeatureFacts; level: DescribeLevel; attributes: Fact[] })
   | (Base & {
       kind: 'where';

@@ -47,11 +47,11 @@ A command says what happens. A mode chooses which commands it exposes, their bin
 
 Milestone 2 removed `neighbor.cycle` and `neighbor.go` together with the `direction` mode they belonged to. `focus.neighbor(direction)` stays in the core set and keeps its handler, but no mode binds it now.
 
-### Command status after Milestone 2
+### Command status after Milestone 3
 
-Built: every core command except the four below, and all extension commands above. New in Milestone 2: `info.around`, `info.containedBy`, `mode.settings`, the `menu.*` commands and the `scan.*` commands.
+Built: every core command except the two below, and all extension commands above. New in Milestone 2: `info.around`, `info.containedBy`, `mode.settings`, the `menu.*` commands and the `scan.*` commands. New in Milestone 3: `focus.parent` and `focus.child` (section 12.5).
 
-In the vocabulary but not built yet (they return `blocked` with reason `not-available`): `focus.parent`, `focus.child`, `filter.set`, `filter.clear`.
+In the vocabulary but not built yet (they return `blocked` with reason `not-available`): `filter.set`, `filter.clear`.
 
 Some core commands need a running mode (its scan timer or its command menu), so `src/modes/base.ts` registers them when a mode starts and removes them when it stops: `scan.toggle`, `scan.speed`, `mode.settings` and the `menu.*` commands. Outside a mode they are `blocked`, like any command with no handler.
 
@@ -164,6 +164,7 @@ The announcer (`src/a11y/announcer.ts`) owns one polite and one assertive live r
 | `containment.json` | For each feature, the IDs of zones from every other layer in the scenario that contain it (point-in-polygon; for polygons, the zone holding the centroid plus any zones it overlaps) |
 | `context.json` | Containing city and supervisor district; nearest named neighbor from any loaded point layer |
 | `salience.json` | A rank for which features to mention first in an overview (start simple: population or area for zones, distance from the layer's center for points) |
+| `hierarchy.json` | (M3) Parent and child links between the layers of a scenario: for each feature, its parent in the parent layer and its children in each child layer |
 
 Descriptions come later, generated offline from these facts.
 
@@ -199,6 +200,14 @@ Descriptions come later, generated offline from these facts.
 - **Each cell also stores its `center`**, so the view can follow a move between cells without computing it.
 - **Adjacency (`adjacent` in `neighbors.json`).** Polygons: every feature that shares a border (the Milestone 1 `borders`). Points: natural neighbors, which are the pairs joined by an edge of the Delaunay triangulation, computed on a flat projection in meters. Very long links are trimmed: a link longer than 3 times the median link of the layer is dropped (the limit is written as `trimLinksOverM`: 12.6 km for libraries, 14.7 km for zip code points, 21.8 km for Caltrain stations). Then bridges are added until every feature can be reached from every other one: each bridge is the shortest link from one group to a feature outside it. Links are always mutual, are marked `border`, `natural` or `bridge`, and are sorted by bearing, so they read clockwise from north. The starter layers needed no bridges; the bridge step is tested with made-up points.
 - **Around (`around.json`).** The 3 nearest features of each scenario layer, by distance between feature points (for polygons the inside point, so "nearest zip code area" means nearest label point, not nearest edge). The feature itself is left out of its own layer's list.
+
+### Decoration decisions (Milestone 3)
+
+- **Hierarchy (`hierarchy.json`).** A scenario lists pairs of parent layer and child layer (`hierarchy` in `src/data/catalog.ts`). The rule: a child belongs to the parent feature that contains its label point. Where zones of the parent layer overlap, it is the smallest one. That is the `primary` zone of `containment.json`, so the hierarchy is derived from containment and needs no new geometry. Each feature gets `parent` (one id in the layer's parent layer, or null) and `children` (ids per child layer). Links are mutual and every child has at most one parent; both are tested.
+- **A layer can be the child of several layers, but has one parent layer.** The first pair that names a layer as child gives the layer `focus.parent` goes to. In the starter scenario: a district holds cities and zip code areas; a city holds libraries, Caltrain stations and zip code points; a zip code area holds zip code points, libraries and Caltrain stations. The parent of a library or a station is its city; the parent of a zip code point is its zip code area. Districts do not list points directly: the way down is district, city, library.
+- **Features with no parent** stay that way: 20 Caltrain stations are outside the county, so they are in no city.
+- **Decoration is written per scenario** (`decorationDir`). A layer's files are in `public/data/<layer>/` for the first scenario that lists it, and in `public/data/<layer>/in-<scenario>/` for a later scenario that uses the same layer. The snapshot (`features.geojson`, `meta.json`) is always in the layer's own folder. This did not move any Milestone 2 file. `npx tsx scripts/decorate.ts <scenario>` decorates one scenario; the script prints the time and the size of the files per layer, and warns about any file over 3 MB.
+- **Label points are strictly inside their area.** Milestone 1 used the center of mass, and when that fell outside the area (an L shape, a ring around a bay) fell back to Turf's `pointOnFeature`, which returns a vertex on the border. A label point on the border makes "which zone holds this" a coin toss, and two block groups were put in the wrong census tract. The fallback is now `widestInsidePoint`: horizontal lines are laid across the largest part of the area at seven heights, and the point is the middle of the widest stretch of the area any of them crosses. This moved the label points of 3 zip code areas (94014, 94025, 94402) and 13 block groups. "Zip 94014, Daly City" is now in Daly City; before, it was in San Bruno Mountain Park. A test checks every area's label point, and another checks every block group's tract against its census id.
 
 ## 5. The three modes
 
@@ -267,6 +276,8 @@ Replaces Milestone 1's `direction`, which jumped to the nearest feature in a com
 A scenario is a fixed bundle of layers with a default focus layer. The first scenario is `starter`: Zip Code Areas, Zip Code Points, Caltrain Railway Stations, Libraries, Supervisor Districts, City Boundaries. Scored tests use only fixed scenarios. A sandbox with up to four user-chosen layers comes later.
 
 The default focus layer of `starter` is Libraries. `layer.next` (L on the keyboard) goes through all six layers.
+
+Milestone 3 added `nested`: Census Tracts (173) and Census Block Groups (499), linked tract to block group, for zone navigation (section 12.5). Its default focus layer is Census Tracts. It has no city or district layer, so its places are announced without "in Belmont". Each scenario also lists its hierarchy (section 4). The explainer page of every mode links to each scenario.
 
 ## 8. Site decisions (Milestone 1)
 
@@ -421,4 +432,18 @@ For hand tests with a screen reader (VoiceOver, NVDA) and real switches. `docs/T
 ### 12.4 Fewer arrows where a feature has many neighbors
 
 Two-step scanning in the arrow picker: section 5.3. The benchmark measures the arrow picker twice, with the default limit of 8 and with two-step scanning off.
+
+### 12.5 Zone navigation (`focus.parent`, `focus.child`)
+
+The two focus commands that were in the vocabulary since Milestone 1 are built. They read `hierarchy.json` (section 4).
+
+- **`focus.parent`** moves to the zone that contains the focused feature. **`focus.child`** enters the focused zone: the focus goes to its first child in the layer's current order (reading, snake or Hilbert). With a `layerId` argument it enters that child layer; without one, the first child layer that has something in this zone.
+- **Both change the focus layer.** The result is a new kind, `level`, with the place left, the place reached, its layer, its position, the zone it is in (`within`), what is inside it (`inside`) and, going down, what else the zone holds in other layers (`also`).
+- **The level is announced.** At the top of the hierarchy: "District 3, 2 of 5 supervisor districts." Below it: "Belmont, city or community, 1 of 4 in District 3." Going in where the zone holds more than one kind of thing: "Belmont Library, library, 1 of 1 in Belmont. Also inside Belmont: 1 Caltrain station and 1 zip code point." At the full level, what is inside the new place is added. The arrow picker adds how many arrows lead on.
+- **Siblings.** After either command, `focus.next` and `focus.prev` step through the siblings: the other children of the same zone, in order (the session's `scope`). At the top level they step through the whole layer. In reading order, going back to the cells ends the limit; in the arrow picker the arrows never had it.
+- **Blocked moves name what is missing:** "Caltrain station 3 is not inside any city or community.", "Nothing is inside Princeton (unincorporated).", "There is no larger zone above the supervisor districts.", "Nothing is inside the Caltrain stations here."
+- **Where they are exposed:** reading order and the arrow picker. Keyboard: U (up) and I (in). Every profile: "Go up to the zone this is in" and "Go inside this zone" in the command menu, after "Inside which zones". Where the focused zone holds more than one kind of thing, "Go inside" opens a page that lists the kinds with their counts. The menu shows the two items only in modes that expose the commands, so the focus region's menu is unchanged.
+- **Modes handle the `level` result** like a change of layer plus a move: reading order rebuilds its cells for the new layer and puts the cell outline on the new place's cell; the arrow picker lands on the new place with its arrows.
+- **A mode's exit now always clears the session's scope** (`startMode`'s stop function), whichever command set it.
+- `focus.back` does not cross levels: it skips history from another layer, as before.
 

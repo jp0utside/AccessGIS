@@ -553,6 +553,8 @@ test.describe('command menu', () => {
       'Where am I',
       'What is around',
       'Inside which zones',
+      'Go up to the zone this is in',
+      'Go inside this zone',
       'Change layerLibraries',
       'Settings',
       'Profiles',

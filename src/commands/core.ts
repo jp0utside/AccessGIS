@@ -5,7 +5,14 @@ import { layerDef } from '../data/catalog';
 import type { Session } from '../session/session';
 import type { CommandRegistry } from './registry';
 import type { FeatureId } from '../data/types';
-import type { CommandArgs, CommandId, CommandResult, DescribeLevel, Fact } from './types';
+import type {
+  CommandArgs,
+  CommandId,
+  CommandResult,
+  DescribeLevel,
+  Fact,
+  FeatureFacts,
+} from './types';
 
 const formatValue = (value: string | number | null | undefined): string => {
   if (value === null || value === undefined) return '';
@@ -28,12 +35,7 @@ export function describeFacts(
 }
 
 /** Core commands that are in the vocabulary but not built yet. They report "not available". */
-export const NOT_YET_AVAILABLE: CommandId[] = [
-  'focus.parent',
-  'focus.child',
-  'filter.set',
-  'filter.clear',
-];
+export const NOT_YET_AVAILABLE: CommandId[] = ['filter.set', 'filter.clear'];
 
 /**
  * Core commands whose handlers belong to a running mode, not to the session: they need its
@@ -107,6 +109,62 @@ export function registerCoreCommands(registry: CommandRegistry, session: Session
     };
   }
 
+  /**
+   * Move the focus to a feature of another layer of the hierarchy (focus.parent, focus.child).
+   * The new place is announced with its level: where it is among the zones of its own parent,
+   * or in its whole layer when it has none. Next and previous then step through those siblings.
+   */
+  function toLevel(
+    command: 'focus.parent' | 'focus.child',
+    direction: 'up' | 'down',
+    from: FeatureFacts,
+    layerId: string,
+    id: FeatureId,
+    also: { layerId: string; ids: FeatureId[] }[] = [],
+  ): CommandResult {
+    const counts = (list: { layerId: string; ids: FeatureId[] }[]) =>
+      list.map((c) => ({
+        layerId: c.layerId,
+        noun: layerDef(c.layerId).noun,
+        count: c.ids.length,
+      }));
+    session.setLayer(layerId);
+    const hierarchy = session.layer.hierarchy;
+    const parentId = hierarchy.features[String(id)]?.parent ?? null;
+    let position: { index: number; total: number };
+    let within: FeatureFacts | null = null;
+    if (hierarchy.parentLayer && parentId !== null) {
+      // Siblings: the other children of the same zone, in the layer's order.
+      const siblings = session.inOrder(
+        session.layerOf(hierarchy.parentLayer).hierarchy.features[String(parentId)]?.children[
+          layerId
+        ] ?? [id],
+      );
+      session.scope = siblings;
+      position = { index: siblings.indexOf(id) + 1, total: siblings.length };
+      within = session.facts(parentId, hierarchy.parentLayer);
+    } else {
+      const order = session.sequence().order;
+      position = { index: order.indexOf(id) + 1, total: order.length };
+    }
+    session.setFocus(id, false);
+    const def = layerDef(layerId);
+    return {
+      kind: 'level',
+      command,
+      direction,
+      from,
+      to: session.facts(id),
+      layerId,
+      layerName: def.name,
+      noun: def.noun,
+      position,
+      within,
+      inside: counts(session.childrenOf(id)),
+      also: counts(also),
+    };
+  }
+
   const handlers: Partial<Record<CommandId, (args: CommandArgs) => CommandResult>> = {
     'focus.next': () => step('focus.next'),
     'focus.prev': () => step('focus.prev'),
@@ -129,6 +187,51 @@ export function registerCoreCommands(registry: CommandRegistry, session: Session
         distanceM: link.distanceM,
         bearingDeg: link.bearingDeg,
       };
+    },
+
+    'focus.parent': () => {
+      const command = 'focus.parent';
+      const from = session.focusFacts();
+      if (!from) return { kind: 'blocked', command, reason: 'no-focus' };
+      const hierarchy = session.layer.hierarchy;
+      const noun = layerDef(session.layerId).noun;
+      if (!hierarchy.parentLayer)
+        return { kind: 'blocked', command, reason: 'no-parent-layer', noun };
+      // The zone that holds this feature's label point, found in the build step.
+      const parent = hierarchy.features[String(from.id)]?.parent ?? null;
+      if (parent === null) {
+        return {
+          kind: 'blocked',
+          command,
+          reason: 'no-parent',
+          about: from.label,
+          noun: layerDef(hierarchy.parentLayer).noun,
+        };
+      }
+      return toLevel(command, 'up', from, hierarchy.parentLayer, parent);
+    },
+
+    'focus.child': ({ layerId }) => {
+      const command = 'focus.child';
+      const from = session.focusFacts();
+      if (!from) return { kind: 'blocked', command, reason: 'no-focus' };
+      const noun = layerDef(session.layerId).noun;
+      if (session.layer.hierarchy.childLayers.length === 0) {
+        return { kind: 'blocked', command, reason: 'no-child-layer', noun };
+      }
+      const children = session.childrenOf(from.id);
+      // The layer asked for, or the first child layer that has something in this zone.
+      const chosen = layerId ? children.find((c) => c.layerId === layerId) : children[0];
+      if (!chosen) return { kind: 'blocked', command, reason: 'no-children', about: from.label };
+      const first = session.inOrder(chosen.ids, chosen.layerId)[0]!;
+      return toLevel(
+        command,
+        'down',
+        from,
+        chosen.layerId,
+        first,
+        children.filter((c) => c !== chosen),
+      );
     },
 
     'focus.jumpTo': ({ id, layerId }) => {
