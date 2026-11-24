@@ -292,7 +292,7 @@ describe('press timing interpreter', () => {
   };
   const kinds = (events: PressEvent[]) =>
     events.map((e) =>
-      e.kind === 'ignored' ? e.reason : e.kind === 'pattern' ? e.pattern : 'press',
+      e.kind === 'ignored' ? e.reason : e.kind === 'pattern' ? e.pattern : e.kind,
     );
 
   it('all off by default: every key down is a press, repeats included', () => {
@@ -359,27 +359,78 @@ describe('press timing interpreter', () => {
     expect(kinds(events)).toEqual(['long-hold', 'press']);
   });
 
-  it('several presses inside the window are a pattern; slower presses are not', () => {
+  it('a completed pattern runs only its command: the presses that made it up never act', () => {
     const { events, tap } = make({ multiCount: 3, multiWindowMs: 1000, multiCommand: 'mode.exit' });
     tap('switch1');
     vi.advanceTimersByTime(300);
     tap('switch1');
+    // The first two presses are held back: nothing has acted yet.
+    expect(kinds(events)).toEqual(['waiting', 'waiting']);
     vi.advanceTimersByTime(300);
     tap('switch1');
-    expect(kinds(events)).toEqual(['press', 'press', 'multi-press']);
+    expect(kinds(events)).toEqual(['waiting', 'waiting', 'multi-press']);
     expect(events[2]).toMatchObject({ command: 'mode.exit', presses: 3 });
-    // The count starts again after a pattern.
-    vi.advanceTimersByTime(100);
+    // No extra action turns up later, and no timer is left.
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(5000);
+    expect(kinds(events)).toEqual(['waiting', 'waiting', 'multi-press']);
+  });
+
+  it('a single press acts once, when the window closes and not before', () => {
+    const { events, tap } = make({ multiCount: 3, multiWindowMs: 1000, multiCommand: 'mode.exit' });
+    tap('switch1', 30);
+    expect(kinds(events)).toEqual(['waiting']);
+    // The window opened when the press was accepted (at key down, with no hold timing).
+    vi.advanceTimersByTime(969);
+    expect(kinds(events)).toEqual(['waiting']);
+    vi.advanceTimersByTime(1);
+    expect(kinds(events)).toEqual(['waiting', 'press']);
+    vi.advanceTimersByTime(5000);
+    expect(kinds(events)).toEqual(['waiting', 'press']);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('presses that fall short of the pattern each act, in order, when the window closes', () => {
+    const { events, tap, presses } = make({ multiCount: 3, multiWindowMs: 1000 });
     tap('switch1');
+    vi.advanceTimersByTime(400);
+    tap('switch1');
+    expect(presses.waiting).toBe(true);
+    vi.advanceTimersByTime(1000);
+    expect(kinds(events)).toEqual(['waiting', 'waiting', 'press', 'press']);
+    expect(presses.waiting).toBe(false);
+    // A press after the window starts a new one: it is not the third press of the old one.
+    tap('switch1');
+    expect(kinds(events).slice(-1)).toEqual(['waiting']);
+    vi.advanceTimersByTime(1000);
     expect(kinds(events).slice(-1)).toEqual(['press']);
-    // Three presses spread over more than a second are three plain presses.
-    vi.advanceTimersByTime(2000);
+  });
+
+  it('each input has its own window; an input acts at once when no pattern is on', () => {
+    const on = make({ multiCount: 2, multiWindowMs: 1000 });
+    on.tap('switch1');
+    vi.advanceTimersByTime(100);
+    on.tap('switch2');
+    // One press of each switch is not two presses of one.
+    expect(kinds(on.events)).toEqual(['waiting', 'waiting']);
+    vi.advanceTimersByTime(1000);
+    expect(on.events.slice(-2)).toEqual([
+      { kind: 'press', token: 'switch1' },
+      { kind: 'press', token: 'switch2' },
+    ]);
+    const off = make({ debounceMs: 50 });
+    off.tap('switch1');
+    expect(kinds(off.events)).toEqual(['press']);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('reset forgets presses that were held back', () => {
+    const { events, tap, presses } = make({ multiCount: 3, multiWindowMs: 1000 });
     tap('switch1');
-    vi.advanceTimersByTime(600);
-    tap('switch1');
-    vi.advanceTimersByTime(600);
-    tap('switch1');
-    expect(kinds(events).slice(-3)).toEqual(['press', 'press', 'press']);
+    presses.reset();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(5000);
+    expect(kinds(events)).toEqual(['waiting']);
   });
 
   it('settings combine: debounce, then hold duration, then patterns', () => {
@@ -397,7 +448,7 @@ describe('press timing interpreter', () => {
     tap('switch1', 150);
     vi.advanceTimersByTime(300);
     tap('switch1', 150);
-    expect(kinds(events)).toEqual(['too-short', 'press', 'debounce', 'multi-press']);
+    expect(kinds(events)).toEqual(['too-short', 'waiting', 'debounce', 'multi-press']);
     vi.advanceTimersByTime(300);
     presses.down('switch1');
     vi.advanceTimersByTime(1000);
@@ -453,7 +504,7 @@ describe('press timing in a mode', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('three quick presses run the pattern; each press is counted once', async () => {
+  it('three quick presses run the pattern and nothing else; each press is counted once', async () => {
     h = await makeHarness({
       profile: 'keyboard',
       multiCount: 3,
@@ -465,12 +516,69 @@ describe('press timing in a mode', () => {
     tap('ArrowRight');
     vi.advanceTimersByTime(200);
     tap('ArrowRight');
+    // Held back: no cell has moved.
+    expect(log()).toHaveLength(0);
     vi.advanceTimersByTime(200);
     tap('ArrowRight');
-    expect(log().map((e) => e.command)).toEqual(['cell.next', 'cell.next', 'mode.help']);
+    expect(log().map((e) => e.command)).toEqual(['mode.help']);
     expect(lastEntry().source).toMatchObject({ pattern: 'multi-press', presses: 3 });
+    vi.advanceTimersByTime(5000);
+    expect(log().map((e) => e.command)).toEqual(['mode.help']);
+    // One log entry, three physical presses.
     expect(h.ctx.registry.inputCount()).toBe(3);
     expect(h.ctx.registry.pressCount()).toBe(3);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('with a pattern on, one press acts once, after the window', async () => {
+    h = await makeHarness({ profile: 'keyboard', multiCount: 3, multiWindowMs: 1000 });
+    vi.useFakeTimers();
+    h.manager.enter(createReadingOrderMode());
+    h.press('ArrowRight');
+    vi.advanceTimersByTime(999);
+    expect(log()).toHaveLength(0);
+    vi.advanceTimersByTime(1);
+    expect(log().map((e) => e.command)).toEqual(['cell.next']);
+    vi.advanceTimersByTime(5000);
+    expect(log()).toHaveLength(1);
+    expect(h.ctx.registry.inputCount()).toBe(1);
+    // With no pattern the same key acts at once.
+    h.ctx.settings.set({ multiCount: 0 });
+    h.press('ArrowRight');
+    expect(log()).toHaveLength(2);
+  });
+
+  it('one switch: the scan stands still while a press is held back, so it acts on the item it was made on', async () => {
+    h = await makeHarness({ profile: 'switch1', scanMs: 500, multiCount: 2, multiWindowMs: 1000 });
+    vi.useFakeTimers();
+    h.manager.enter(createReadingOrderMode());
+    // The first item waits twice as long; then the scan is on cell 2.
+    vi.advanceTimersByTime(1000);
+    expect(lastResult()).toMatchObject({ kind: 'cell', cell: { index: 2 } });
+    h.press(' ');
+    // For the whole window the scan does not move on.
+    vi.advanceTimersByTime(999);
+    expect(log().filter((e) => e.command === 'cell.next')).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(lastResult()).toMatchObject({ kind: 'cellEntered', cell: { index: 2 } });
+    // Then the scan carries on, inside the cell.
+    vi.advanceTimersByTime(500);
+    expect(lastEntry()).toMatchObject({ command: 'focus.next', source: { auto: true } });
+  });
+
+  it('Escape drops presses that were held back', async () => {
+    h = await makeHarness({ profile: 'keyboard', multiCount: 2, multiWindowMs: 1000 });
+    vi.useFakeTimers();
+    h.manager.enter(createReadingOrderMode());
+    h.press('m');
+    vi.advanceTimersByTime(1000);
+    expect(h.ctx.menu.isOpen).toBe(true);
+    h.press('ArrowDown');
+    h.press('Escape');
+    expect(h.ctx.menu.isOpen).toBe(false);
+    vi.advanceTimersByTime(5000);
+    // The held arrow press did not turn into a move on the map after the menu closed.
+    expect(log().map((e) => e.command)).toEqual(['menu.open', 'menu.close']);
   });
 
   it('debounce and hold duration drop presses, and the dropped presses are still counted', async () => {
@@ -582,7 +690,7 @@ describe('command menu', () => {
     expect(h.ctx.registry.inputCount()).toBe(8);
   });
 
-  it('M or Backspace closes it; Escape still leaves the map', async () => {
+  it('M or Backspace closes it; Escape closes one thing at a time and then leaves', async () => {
     await atBelmont();
     expect(run('menu.close')).toMatchObject({ kind: 'blocked', reason: 'menu-closed' });
     expect(run('menu.next')).toMatchObject({ kind: 'blocked', reason: 'menu-closed' });
@@ -596,10 +704,58 @@ describe('command menu', () => {
     h.press('m');
     run('menu.select', { itemId: 'close' });
     expect(h.ctx.menu.isOpen).toBe(false);
+    // Escape with the menu open closes the menu and stays on the map.
     h.press('m');
+    expect(h.press('Escape').defaultPrevented).toBe(true);
+    expect(lastEntry()).toMatchObject({ command: 'menu.close', source: { input: 'Escape' } });
+    expect(h.ctx.menu.isOpen).toBe(false);
+    expect(h.manager.current).not.toBeNull();
+    expect(h.lastSaid()).toBe('Menu closed.');
+    // A page reached from the menu goes back to the menu first: settings, then the menu.
+    h.press('m');
+    run('menu.select', { itemId: 'settings' });
+    run('menu.select', { itemId: 'timing' });
+    h.press('Escape');
+    expect(menu()).toMatchObject({ open: true, page: 'settings' });
+    h.press('Escape');
+    expect(menu()).toMatchObject({ open: true, page: 'main' });
+    expect(h.lastSaid()).toMatch(/^Command menu\. Settings\./);
+    h.press('Escape');
+    expect(h.ctx.menu.isOpen).toBe(false);
+    expect(h.manager.current).not.toBeNull();
+    // Settings opened straight from the map (S) is the only thing open, so Escape closes it.
+    h.press('s');
+    expect(menu()).toMatchObject({ open: true, page: 'settings' });
+    h.press('Escape');
+    expect(h.ctx.menu.isOpen).toBe(false);
+    expect(h.manager.current).not.toBeNull();
+    // Only Escape on the bare map leaves.
     h.press('Escape');
     expect(h.manager.current).toBeNull();
-    expect(h.ctx.menu.isOpen).toBe(false);
+  });
+
+  it('Escape closes the menu at once whatever the press timing, for every profile', async () => {
+    for (const profile of ['keyboard', 'switch2', 'switch1'] as const) {
+      h = await makeHarness({
+        profile,
+        holdMs: 500,
+        debounceMs: 1000,
+        longHoldMs: 900,
+        multiCount: 3,
+        scanMs: 6000,
+      });
+      const mode = createArrowPickerMode();
+      h.manager.enter(mode);
+      run('menu.open', { page: 'settings' });
+      h.press('Escape');
+      expect(h.ctx.menu.isOpen, profile).toBe(false);
+      expect(h.manager.current, profile).toBe(mode);
+      h.press('Escape');
+      expect(h.manager.current, profile).toBeNull();
+      // The help of each context says what Escape does there.
+      expect(mode.help(profile)).toContain('Escape: leave the map.');
+      h.dispose();
+    }
   });
 
   it('describe gives the full description; help reads the menu keys while it is open', async () => {
@@ -738,8 +894,20 @@ describe('command menu', () => {
       ['hold', 'holdMs', 100, 'A press must last: 0.1 seconds.'],
       ['long-hold', 'longHoldMs', 600, 'Long hold: 0.6 seconds.'],
       ['long-hold-do', 'longHoldCommand', 'mode.exit', 'A long hold does: Leave the map.'],
-      ['presses', 'multiCount', 2, 'Several presses: 2 presses.'],
-      ['presses-within', 'multiWindowMs', 1500, 'Presses must come within: 1.5 seconds.'],
+      [
+        'presses',
+        'multiCount',
+        2,
+        'Several presses: 2 presses. Each press now waits up to 1 second before it acts, to ' +
+          'see if more presses follow.',
+      ],
+      [
+        'presses-within',
+        'multiWindowMs',
+        1500,
+        'Presses must come within: 1.5 seconds. Each press now waits up to 1.5 seconds before ' +
+          'it acts, to see if more presses follow.',
+      ],
       ['presses-do', 'multiCommand', 'mode.exit', 'Several presses do: Leave the map.'],
     ];
     for (const [itemId, key, value, said] of timing) {
@@ -747,6 +915,13 @@ describe('command menu', () => {
       expect(h.ctx.settings.get()[key], itemId).toBe(value);
       expect(h.lastSaid()).toBe(said);
     }
+    // The delay a pattern adds is also a row of its own, shown and said.
+    expect(menu().items.find((i) => i.id === 'presses-delay')).toMatchObject({
+      label: 'Delay this adds to each press',
+      value: 'Up to 1.5 seconds',
+    });
+    run('menu.select', { itemId: 'presses-delay' });
+    expect(h.lastSaid()).toMatch(/^Each press now waits up to 1\.5 seconds/);
     run('menu.select', { itemId: 'back' });
     expect(menu().items.find((i) => i.id === 'timing')).toMatchObject({ value: 'On' });
     // The input row goes round all three profiles.

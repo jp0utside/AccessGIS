@@ -80,7 +80,8 @@ One list of commands that every input profile can reach (`src/menu/menu.ts`). It
 - **State only.** The controller holds which page is open and where the cursor is. The `menu.*` commands change it and return a `menu` result that carries the whole menu (`MenuFacts`), so announcements and views need nothing else. The stage and the embedded map draw a card from those facts; every row is a real button, and a click runs `menu.select(itemId)` with the input `pointer`.
 - **Pages:** main, What is around, Change layer, Settings, Press timing, Pinned commands, Profiles, Delete a profile. Every page but the main one starts with Back. On a settings row, Select moves the setting to its next value and says it; the menu stays open. This is the settings screen, and because it is the menu it works with one switch.
 - **How each profile gets in:** keyboard: M (and S for the settings page). Switch profiles have no spare input, so each mode gives them a stop: reading order opens the menu with Select on a place, the arrow picker has one more stop after the last arrow, and the focus region has "Command menu" as its last action. Any profile can also map a press pattern to it (section 11).
-- **While the menu is open** only the menu bindings act (binding context `menu`), in every mode: next and previous item, select, close, pin, and digits for pinned items. The auto-scan steps through the items. Escape still leaves the stage (AGENTS.md rule 5); M or Backspace closes the menu.
+- **While the menu is open** only the menu bindings act (binding context `menu`), in every mode: next and previous item, select, close, pin, and digits for pinned items. The auto-scan steps through the items. M or Backspace closes the menu.
+- **Escape closes one thing at a time** (Milestone 3). On a page that was opened from another page (Settings from the menu, Press timing from Settings) Escape goes back one page. On the first page it closes the menu. Only Escape with the menu closed leaves the stage or the embedded map. `MenuController.escapeStep()` says which command Escape runs (`menu.select` on Back, or `menu.close`), so it is logged like any other input. Settings opened straight from the map (S) is the only thing open, so Escape closes it. The stage controls and the menu card follow the same rule.
 - **Announcements:** "Command menu. Describe. 1 of 10.", "Speech: Full.", "Pinned: Where am I.", "Menu closed."
 
 ## 3. Mode contract
@@ -133,7 +134,7 @@ Rules that go with it:
 - A mode calls `startMode()` (`src/modes/base.ts`) in `enter`. It sets the host to `role="application"`, registers the mode's extension commands and the mode-bound core commands (section 2), attaches `keydown`, `keyup`, `focusin` and `focusout` listeners to the host, starts the press interpreter and the scan timer, gives the command menu the mode's items, and subscribes to command results and to settings. `exit` calls the function `startMode()` returned, which undoes each of those, closes the menu, empties the details panel and clears the map marks. The shared teardown test (`expectCleanTeardown` in `tests/unit/helpers.ts`) checks listeners, live regions, host attributes, registered commands, the panel, the menu, and that no key is captured after exit; a second test checks that no timer is left.
 - Key listeners sit on the host only, never on the document. Keys typed in the stage controls do not reach the mode.
 - Tab is never bound, so focus can always leave. Keys with Ctrl, Alt or Meta pass through to the browser.
-- Escape runs `mode.exit` in every mode and profile, at once: press timing never delays or drops it. The mode manager (`src/modes/manager.ts`) sees the `exit` result, exits the mode and tells the page.
+- Escape acts at once in every mode and profile: press timing never delays or drops it, and it drops any press that timing was still holding back. It closes the innermost open thing (section 2.1) and, with nothing open, runs `mode.exit`. The mode manager (`src/modes/manager.ts`) sees the `exit` result, exits the mode and tells the page.
 - A binding may only name a command listed in the mode's `commands`.
 - Every mode includes `menuBindings()` in its bindings. While the menu is open only bindings with `when: 'menu'` act; while it is closed only the others do.
 - The help text and the key tables on the explainer page are built from the bindings, so they cannot drift from what the keys do.
@@ -240,7 +241,7 @@ Replaces Milestone 1's `direction`, which jumped to the nearest feature in a com
 - **Going.** `arrow.go` moves to the target. The `moved` result carries the target's attributes and the number of arrows that lead on, so the full information is shown in the panel and announced at once: "Belmont Library, in Belmont. 1110 Alameda de las Pulgas. Belmont. 5 arrows." There is no separate "open details" step. Verbosity sets how much is said (name only; standard attributes; everything); the panel always shows everything.
 - **Bindings.** Keyboard: Right or Down arrow, or Space, for the next arrow; Left or Up for the previous one; Enter to go. Tab itself is never bound (section 3), so the "Tab-style" scroll is Space. Two switches: one scrolls, one goes. One switch: the scan scrolls, the switch goes.
 - **Menu stop.** With a switch profile the scroll has one more stop after the last arrow, "Command menu"; Select there opens the menu. Keyboard users press M and have arrows only.
-- **Yellow marks one thing.** With no arrow on offer the focused feature has the focus mark. While an arrow is on offer the cursor is on its target, and the focused feature rests in ink (solid ink, thin ink ring). This follows the design reference drawing rather than the sentence in `docs/UI.md` that gives the focused feature the halo at all times.
+- **Yellow marks one thing.** With no arrow on offer the focused feature has the focus mark. While an arrow is on offer the cursor is on its target, and the focused feature rests in ink (solid ink, thin ink ring). `docs/UI.md` states the same rule: one yellow item at a time.
 - The mode starts at the first feature of the layer's order. The view fits the focus and every place an arrow leads to.
 
 ## 6. Site structure
@@ -302,9 +303,8 @@ Still true from Milestone 1:
 
 New in Milestone 2:
 
-- **Escape closes nothing but the stage.** With the command menu open, Escape still leaves the stage (rule 5: Escape always leaves). M, Backspace or "Close the menu" closes the menu.
 - **Switch users reach the menu at set places only**, unless they turn on a press pattern: on a place in reading order (not at the cell level), after the last arrow in the arrow picker, as the last action in the focus region. From the cell level it takes two presses.
-- **A multi-press pattern does not hold back its first presses.** With "3 presses open the menu", the first two presses still do their normal action at once and only the third runs the pattern. Waiting to see whether more presses follow would delay every press. A long hold has no such side effect, which is one reason it is the suggested pattern.
+- **A multi-press pattern delays every press of every input.** The pattern is one setting for all inputs, so with "3 presses within 1 second" on, each arrow key and each switch waits up to 1 second before it acts (section 11.1). A long hold has no such cost, which is one reason it is the suggested pattern. Limiting the pattern to one chosen input would remove the delay from the others; it is not built.
 - **With hold timing on, a press counts when the key is let go**, not when it goes down, and keyboard auto-repeat is ignored. Holding an arrow key to repeat then does nothing.
 - **Press patterns apply to inputs the mode uses in its current context.** A key with no binding is not timed and cannot start a pattern.
 - **Naming a profile needs typing.** The name field is for keyboard and pointer users. A switch user saves from the menu and gets "Profile 1", "Profile 2".
@@ -359,14 +359,16 @@ Press timing is treated as an ability, like sight or reach. A press interpreter 
 | Hold duration (`holdMs`) | A press must last this long to count. Shorter presses are dropped. | 0 to 2 s |
 | Debounce (`debounceMs`) | A press that starts within this time of the end of the last press that counted is dropped. For tremor. | 0 to 2 s |
 | Long hold (`longHoldMs`, `longHoldCommand`) | A press held this long runs the mapped command, once, at that moment, instead of its normal action. | 0 to 5 s |
-| Several presses (`multiCount`, `multiWindowMs`, `multiCommand`) | This many presses of one input inside the window run the mapped command. | 2 to 5 presses in 0.3 to 5 s |
+| Several presses (`multiCount`, `multiWindowMs`, `multiCommand`) | This many presses of one input inside the window run the mapped command, and nothing else. While it is on, a press waits for the window to close before it acts. | 2 to 5 presses in 0.3 to 5 s |
 
 - **Commands a pattern can run:** open the menu, leave the map, describe, where am I, pause or resume scanning, help.
 - **The suggested pattern is a long hold of 1 second for "open the menu"** (`longHoldCommand` defaults to `menu.open`; `longHoldMs` defaults to 0, which is off). It gives every profile one way into the menu from anywhere, and so gives switch users a way out of the stage.
 - **Order of the checks:** debounce first, then hold duration, then patterns. Debounce is measured per input, from the end of the last press that counted, so a press that was too short does not hold back the next one.
 - **When timing is on, a press is decided when the key is let go** if hold duration or long hold is in use, so a long hold does not also run the normal action. With all timing off, every key down is a press at once, as in Milestone 1.
-- **Escape is not timed.** It always leaves at once.
-- **Honest counts.** A command run by a pattern is logged with the pattern's name and its number of presses. A dropped press is logged in `registry.ignored` with its reason (`debounce` or `too-short`). `inputCount()` counts commands that came from a physical input; `pressCount()` adds the dropped presses. The lab probe (`window.__lab`) gives both.
+- **A multi-press pattern holds presses back** (Milestone 3). The window opens at the first press of an input. If the pattern completes inside the window, only the pattern's command runs: the presses that made it up never act. If the window closes first, the presses that were held back act then, each once, in the order they were made (two presses that fall short of a three-press pattern are two actions). A press after the window starts a new window. Each input has its own window. With no pattern on, presses act at once, as before. The Press timing page says the cost plainly: turning the pattern on announces "Each press now waits up to 1 second before it acts, to see if more presses follow", and the row "Delay this adds to each press" shows it.
+- **The auto-scan stands still while a press is held back** (`Scanner.hold`), so the press acts on the item it was made on, not on the item the scan would have reached a second later.
+- **Escape is not timed.** It acts at once, and drops presses that were being held back.
+- **Honest counts.** A command run by a pattern is logged with the pattern's name and its number of presses, and `inputCount()` counts every press of a multi-press pattern. A dropped press is logged in `registry.ignored` with its reason (`debounce` or `too-short`). `inputCount()` counts commands that came from a physical input; `pressCount()` adds the dropped presses. The lab probe (`window.__lab`) gives both.
 - A press in progress is forgotten when the map loses focus or the mode exits, so no timer outlives the mode.
 
 ### 11.2 One settings object

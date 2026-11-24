@@ -155,7 +155,11 @@ export function helpFromBindings(
     parts.push(text);
   }
   if (profile === 'switch1') parts.push('While scanning is paused, the switch starts it again.');
-  parts.push('Escape: leave the map.');
+  parts.push(
+    context === MENU_CONTEXT
+      ? 'Escape: go back one page, or close the menu.'
+      : 'Escape: leave the map.',
+  );
   return parts.join(' ');
 }
 
@@ -390,6 +394,7 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
     scanner.suspend(true);
     // A press in progress is dropped: its key up will never arrive here.
     presses.reset();
+    scanner.hold(false);
   };
   const onFocusIn = (): void => scanner.suspend(false);
   host.addEventListener('focusout', onFocusOut);
@@ -419,6 +424,13 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
     () => settings.get(),
     (event) => {
       const profile = settings.get().profile;
+      if (event.kind === 'waiting') {
+        // The press is held back until the multi-press window closes. The scan stands still
+        // meanwhile, so the press acts on the item it was made on.
+        scanner.hold(true);
+        return;
+      }
+      scanner.hold(presses.waiting);
       if (event.kind === 'press') {
         runBinding(event.token);
       } else if (event.kind === 'pattern') {
@@ -447,9 +459,14 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
     const token = inputToken(event, profile);
     if (!token) return;
     if (token === EXIT_INPUT) {
-      // Escape always leaves, at once: it is never delayed or dropped by press timing.
+      // Escape acts at once: it is never delayed or dropped by press timing. It closes one
+      // thing at a time (a menu page, then the menu) and leaves the map when nothing is open.
       event.preventDefault();
-      registry.run('mode.exit', {}, { profile, input: token });
+      presses.reset();
+      scanner.hold(false);
+      const step = menu.escapeStep();
+      registry.run(step?.command ?? 'mode.exit', step?.args ?? {}, { profile, input: token });
+      if (step && profile === 'switch1') scanner.restart();
       return;
     }
     if (!isBound(token)) return;

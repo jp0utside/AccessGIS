@@ -82,10 +82,16 @@ export class CommandRegistry {
 
   /**
    * Number of commands that came from a physical input since the log was last cleared.
-   * Auto-scan ticks are logged but are not inputs.
+   * Auto-scan ticks are logged but are not inputs. A multi-press pattern is one log entry made
+   * of several presses, and every one of them is counted.
    */
   inputCount(): number {
-    return this.entries.filter((e) => e.source !== null && !e.source.auto).length;
+    let count = 0;
+    for (const e of this.entries) {
+      if (e.source === null || e.source.auto) continue;
+      count += e.source.pattern === 'multi-press' ? (e.source.presses ?? 1) : 1;
+    }
+    return count;
   }
 
   /**

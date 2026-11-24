@@ -1,10 +1,11 @@
 // "/modes/<mode-id>/stage?scenario=<id>": the full-screen test stage.
-// Nothing else is on the page, the map has focus from the start, and Escape always leaves.
+// Nothing else is on the page, the map has focus from the start, and Escape leaves (after
+// closing the command menu, if that is open).
 
 import type { InputProfileId } from '../commands/types';
 import { secondsText } from '../describe/phrases';
 import { PROFILES } from '../input/profiles';
-import type { Mode } from '../modes/types';
+import type { Mode, ModeContext } from '../modes/types';
 import { attribution } from '../pages/attribution';
 import { scenarioDef } from '../data/catalog';
 import { h, modeSelector, modeUrl, stageUrl } from '../pages/dom';
@@ -147,13 +148,20 @@ export async function renderStage(
   const leave = (): void => {
     location.assign(backUrl);
   };
-  // Escape leaves from anywhere on the stage, including the controls.
+  // Escape works from anywhere on the stage, including the controls and the menu card. It
+  // closes one thing at a time: a menu page, then the menu. With nothing open it leaves.
   stage.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !event.defaultPrevented) {
-      event.preventDefault();
-      leave();
-    }
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    event.preventDefault();
+    const step = running?.menu.escapeStep();
+    if (!running || !step) return leave();
+    running.registry.run(step.command, step.args, {
+      profile: running.settings.get().profile,
+      input: 'Escape',
+    });
   });
+  /** The mode context, once the data has loaded. */
+  let running: ModeContext | null = null;
 
   let lab: Awaited<ReturnType<typeof createLab>>;
   try {
@@ -183,6 +191,7 @@ export async function renderStage(
     return;
   }
   const { ctx, announcer, manager } = lab;
+  running = ctx;
   status.replaceWith(attribution(lab.scenario, { compact: true }));
 
   announcer.onAnnounce((a) => {

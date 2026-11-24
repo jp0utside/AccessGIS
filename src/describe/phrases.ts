@@ -445,7 +445,13 @@ export function menuText(result: MenuResult, verbosity: Verbosity): string {
     case 'item':
       return menuItemText(result, verbosity);
     case 'changed':
-      return result.item ? result.item.label + ': ' + (result.item.value ?? '') + '.' : '';
+      return result.item
+        ? result.item.label +
+            ': ' +
+            (result.item.value ?? '') +
+            '.' +
+            (result.note ? ' ' + result.note : '')
+        : '';
     case 'pinned':
       return 'Pinned: ' + (result.item?.label ?? '') + '.';
     case 'unpinned':

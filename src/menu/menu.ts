@@ -33,8 +33,11 @@ export type MenuAct =
   | { type: 'page'; page: string }
   | { type: 'back' }
   | { type: 'close' }
-  /** Change something and stay on the page. The item's new value is read afterwards. */
-  | { type: 'set'; apply(): void }
+  /**
+   * Change something and stay on the page. The item's new value is read afterwards, then
+   * `after`, when the change has a consequence the person should hear.
+   */
+  | { type: 'set'; apply(): void; after?(): string }
   /** Stay on the page and say something. */
   | { type: 'note'; text(): string }
   | { type: 'pin'; target: string };
@@ -137,6 +140,18 @@ export class MenuController {
     this.page = 'main';
     this.index = 0;
     this.trail.length = 0;
+  }
+
+  /**
+   * What Escape does while the menu is open. Escape closes one thing at a time: a page that
+   * was opened from another page goes back to it, and the first page closes the menu. Null
+   * when the menu is closed, which is when Escape leaves the map.
+   */
+  escapeStep(): { command: CommandId; args: CommandArgs } | null {
+    if (!this.isOpenNow) return null;
+    return this.trail.length > 0
+      ? { command: 'menu.select', args: { itemId: BACK.id } }
+      : { command: 'menu.close', args: {} };
   }
 
   // -------------------------------------------------------------------------
@@ -300,10 +315,20 @@ export class MenuController {
   private timingItems(): MenuItemDef[] {
     const { settings } = this.deps;
     const s = settings.get();
-    const set = (patch: Partial<Settings>): MenuAct => ({
+    const set = (patch: Partial<Settings>, after?: () => string): MenuAct => ({
       type: 'set',
       apply: () => settings.set(patch),
+      ...(after ? { after } : {}),
     });
+    // A multi-press pattern holds every press back until its window closes. Say so plainly.
+    const delayNote = (): string => {
+      const now = settings.get();
+      return now.multiCount >= 2
+        ? 'Each press now waits up to ' +
+            secondsText(now.multiWindowMs) +
+            ' before it acts, to see if more presses follow.'
+        : 'Presses act at once again.';
+    };
     return [
       BACK,
       {
@@ -334,13 +359,28 @@ export class MenuController {
         id: 'presses',
         label: 'Several presses',
         value: s.multiCount === 0 ? 'Off' : s.multiCount + ' presses',
-        act: set({ multiCount: nextOption(MULTI_COUNTS, s.multiCount) }),
+        act: set({ multiCount: nextOption(MULTI_COUNTS, s.multiCount) }, delayNote),
       },
       {
         id: 'presses-within',
         label: 'Presses must come within',
         value: secondsText(s.multiWindowMs),
-        act: set({ multiWindowMs: nextOption(MULTI_WINDOWS, s.multiWindowMs) }),
+        act: set(
+          { multiWindowMs: nextOption(MULTI_WINDOWS, s.multiWindowMs) },
+          s.multiCount >= 2 ? delayNote : undefined,
+        ),
+      },
+      {
+        id: 'presses-delay',
+        label: 'Delay this adds to each press',
+        value: s.multiCount >= 2 ? 'Up to ' + secondsText(s.multiWindowMs) : 'None',
+        act: {
+          type: 'note',
+          text: () =>
+            settings.get().multiCount >= 2
+              ? delayNote()
+              : 'Several presses are off, so presses act at once.',
+        },
       },
       {
         id: 'presses-do',
@@ -535,7 +575,11 @@ export class MenuController {
       case 'set': {
         act.apply();
         const updated = this.current().items.find((i) => i.id === item.id) ?? item;
-        return this.result(command, 'changed', { item: MenuController.itemFacts(updated) });
+        const note = act.after?.();
+        return this.result(command, 'changed', {
+          item: MenuController.itemFacts(updated),
+          ...(note ? { note } : {}),
+        });
       }
       case 'note':
         return this.result(command, 'note', { note: act.text() });

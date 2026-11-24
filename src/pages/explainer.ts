@@ -21,7 +21,11 @@ function keyTable(mode: Mode, profile: InputProfileId): HTMLElement {
     if (rows.some((r) => r.key === b.keyLabel && r.does === b.does && r.when === when)) continue;
     rows.push({ key: b.keyLabel, does: b.does, when });
   }
-  rows.push({ key: 'Escape', does: 'Leave the map', when: 'Always' });
+  // Escape closes one thing at a time, so what it does depends on what is open.
+  rows.push(
+    { key: 'Escape', does: 'Go back one page, or close the menu', when: CONTEXT_LABEL.menu! },
+    { key: 'Escape', does: 'Leave the map', when: 'When the menu is closed' },
+  );
   const label = PROFILES.find((p) => p.id === profile)!.label;
   return h(
     'table',
@@ -87,7 +91,8 @@ export function renderExplainer(root: HTMLElement, mode: Mode, scenarioId: strin
     h(
       'p',
       {},
-      'The test stage fills the screen. Press Escape at any time to come back to this page. ',
+      'The test stage fills the screen. Escape brings you back to this page; if the command ' +
+        'menu is open, Escape closes that first. ',
       'You can also ',
       h('a', { href: exampleUrl(mode.id) }, 'try this mode on an example page'),
       ', where the map sits among other content.',

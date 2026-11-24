@@ -13,6 +13,7 @@ export class Scanner {
   private running = false;
   private userPaused = false;
   private suspended = false;
+  private held = false;
 
   constructor(private readonly options: ScannerOptions) {}
 
@@ -23,7 +24,7 @@ export class Scanner {
 
   /** True when the timer is counting down to the next item. */
   get active(): boolean {
-    return this.running && !this.userPaused && !this.suspended;
+    return this.running && !this.userPaused && !this.suspended && !this.held;
   }
 
   start(): void {
@@ -52,6 +53,17 @@ export class Scanner {
   /** Stop the clock while the map does not have focus, without changing the paused state. */
   suspend(on: boolean): void {
     this.suspended = on;
+    if (on) this.clear();
+    else this.schedule();
+  }
+
+  /**
+   * Stand still on the current item while a press is being decided (a multi-press pattern
+   * holds presses back), so the press acts on the item it was made on.
+   */
+  hold(on: boolean): void {
+    if (this.held === on) return;
+    this.held = on;
     if (on) this.clear();
     else this.schedule();
   }

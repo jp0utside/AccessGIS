@@ -121,6 +121,20 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
     wrapper.dataset.active = 'true';
   });
 
+  // Escape in the menu card (reached with a pointer or Tab) closes one thing, as on the map.
+  // The card hides when the menu closes, so focus goes back to the map.
+  menu.card.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !lab?.manager.current) return;
+    const step = lab.ctx.menu.escapeStep();
+    if (!step) return;
+    event.preventDefault();
+    lab.ctx.registry.run(step.command, step.args, {
+      profile: lab.ctx.settings.get().profile,
+      input: 'Escape',
+    });
+    if (!lab.ctx.menu.isOpen) host.focus();
+  });
+
   // Moving focus out of the map (Tab, a click elsewhere) also leaves it: no trap, no stray keys.
   host.addEventListener('focusout', (event) => {
     if (!lab?.manager.current) return;

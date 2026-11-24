@@ -66,7 +66,7 @@ Use `:focus-visible` for keyboard focus and a class (for example `.is-scanned`) 
 - Zones: 1.25 px dashed ink outlines, no fill.
 - Points: white circles with a 2 px ink stroke. Neighbors on offer in the arrow picker: white diamonds with rounded corners.
 - Arrow picker: arrows 2 px ink; the arrow currently offered is 5 px with an arrowhead. The target it points to gets the S4 halo and a label in a yellow box with a near-black border.
-- The focused feature: solid ink fill plus the S4 halo.
+- The focused feature: solid ink fill plus the S4 halo. While an arrow is on offer in the arrow picker, the focused feature rests in ink with no yellow (solid ink, thin ink ring) and only the offered target is yellow. One yellow item at a time is the rule.
 
 ## Not designed yet
 
