@@ -2,17 +2,33 @@
 // map, and undoing all of it. Each mode calls startMode() in enter() and the returned stop
 // function in exit().
 
-import type { CommandHandler, CommandId, CommandResult, InputProfileId } from '../commands/types';
+import type {
+  CommandArgs,
+  CommandHandler,
+  CommandId,
+  CommandResult,
+  Fact,
+  FeatureFacts,
+  InputProfileId,
+} from '../commands/types';
 import {
+  aroundText,
   blockedText,
+  capitalize,
+  containedByText,
   describedText,
   layerChangedText,
+  menuText,
   movedText,
   overviewText,
+  scanText,
   viewText,
   whereText,
 } from '../describe/phrases';
-import { EXIT_INPUT, findBinding, inputToken, type Binding } from '../input/profiles';
+import { EXIT_INPUT, SCAN_INPUT, findBinding, inputToken, type Binding } from '../input/profiles';
+import { Scanner } from '../input/scanner';
+import { PressInterpreter } from '../input/timing';
+import type { Settings } from '../session/settings';
 import type { Mode, ModeContext } from './types';
 
 /** Keyboard bindings every mode shares. The stage is an application region and lists them. */
@@ -33,6 +49,8 @@ export function commonKeyboardBindings(options: { zoomKeys: boolean }): Binding[
     k('o', 'info.overview', 'O', 'Overview of the layer'),
     k('l', 'layer.next', 'L', 'Next layer'),
     k('b', 'focus.back', 'B', 'Back to the previous place'),
+    k('m', 'menu.open', 'M', 'Open the command menu'),
+    k('s', 'mode.settings', 'S', 'Open the settings'),
   ];
   if (options.zoomKeys) {
     bindings.push(
@@ -45,9 +63,72 @@ export function commonKeyboardBindings(options: { zoomKeys: boolean }): Binding[
   return bindings;
 }
 
+/** The binding context while the command menu is open. Only menu bindings act then. */
+export const MENU_CONTEXT = 'menu';
+
+/**
+ * How each input profile works the command menu once it is open. Every mode includes these, so
+ * the menu behaves the same everywhere and shows up in each mode's key tables and help.
+ */
+export function menuBindings(): Binding[] {
+  const k = (input: string, command: CommandId, keyLabel: string, does: string, args = {}) =>
+    ({ profile: 'keyboard', input, when: MENU_CONTEXT, command, args, keyLabel, does }) as const;
+  const NEXT = 'Down or Right arrow';
+  const PREV = 'Up or Left arrow';
+  return [
+    k('ArrowDown', 'menu.next', NEXT, 'Next item'),
+    k('ArrowRight', 'menu.next', NEXT, 'Next item'),
+    k('ArrowUp', 'menu.prev', PREV, 'Previous item'),
+    k('ArrowLeft', 'menu.prev', PREV, 'Previous item'),
+    k('Enter', 'menu.select', 'Enter or Space', 'Choose the item'),
+    k('Space', 'menu.select', 'Enter or Space', 'Choose the item'),
+    k('p', 'menu.pin', 'P', 'Pin the item to the top, or take the pin off'),
+    k('m', 'menu.close', 'M or Backspace', 'Close the menu'),
+    k('Backspace', 'menu.close', 'M or Backspace', 'Close the menu'),
+    ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) =>
+      k(String(n), 'menu.select', '1 to 9', 'Choose the pinned item with that number', {
+        itemId: '#' + n,
+      }),
+    ),
+    {
+      profile: 'switch2',
+      input: 'switch1',
+      when: MENU_CONTEXT,
+      command: 'menu.next',
+      keyLabel: 'Switch 1 (Space)',
+      does: 'Next item',
+    },
+    {
+      profile: 'switch2',
+      input: 'switch2',
+      when: MENU_CONTEXT,
+      command: 'menu.select',
+      keyLabel: 'Switch 2 (Enter)',
+      does: 'Choose the item',
+    },
+    ...scanBindings(
+      MENU_CONTEXT,
+      { command: 'menu.next', does: 'Next item' },
+      { command: 'menu.select', does: 'Choose the item' },
+    ),
+  ];
+}
+
 export const COMMON_COMMANDS: CommandId[] = [
   'mode.help',
   'mode.exit',
+  'mode.settings',
+  'menu.open',
+  'menu.close',
+  'menu.next',
+  'menu.prev',
+  'menu.select',
+  'menu.pin',
+  'info.around',
+  'info.containedBy',
+  'layer.select',
+  'scan.toggle',
+  'scan.speed',
   'info.whereAmI',
   'info.describe',
   'info.overview',
@@ -65,12 +146,15 @@ export function helpFromBindings(
   const parts: string[] = [];
   for (const b of bindings) {
     if (b.profile !== profile) continue;
+    // Menu bindings are only read out in the menu, and only they are read out there.
+    if ((b.when === MENU_CONTEXT) !== (context === MENU_CONTEXT)) continue;
     if (b.when !== undefined && context !== undefined && b.when !== context) continue;
     const text = b.keyLabel + ': ' + b.does + '.';
     if (seen.has(text)) continue;
     seen.add(text);
     parts.push(text);
   }
+  if (profile === 'switch1') parts.push('While scanning is paused, the switch starts it again.');
   parts.push('Escape: leave the map.');
   return parts.join(' ');
 }
@@ -94,10 +178,47 @@ export function announceCore(result: CommandResult, ctx: ModeContext, mode: Mode
     case 'view':
       return viewText(result);
     case 'help':
-      return mode.help(profile);
+      return ctx.menu.isOpen
+        ? helpFromBindings(mode.bindings, profile, MENU_CONTEXT)
+        : mode.help(profile);
+    case 'scan':
+      return scanText(result);
+    case 'around':
+      return aroundText(result);
+    case 'containedBy':
+      return containedByText(result);
+    case 'menu':
+      return menuText(result, verbosity);
     default:
       return null;
   }
+}
+
+/** The two bindings of a one-switch mode: what the scan timer does and what the switch does. */
+export function scanBindings(
+  when: string | undefined,
+  step: { command: CommandId; does: string; args?: CommandArgs },
+  select: { command: CommandId; does: string; args?: CommandArgs },
+): Binding[] {
+  return [
+    { profile: 'switch1', input: SCAN_INPUT, when, keyLabel: 'Auto-scan', ...step },
+    { profile: 'switch1', input: 'switch1', when, keyLabel: 'Switch (Space or Enter)', ...select },
+  ];
+}
+
+/** Show a feature in the details panel: its name, where it is, and any facts given. */
+export function showFeature(
+  ctx: ModeContext,
+  feature: FeatureFacts,
+  kicker: string,
+  facts: Fact[] = [],
+): void {
+  const rows: Fact[] = [];
+  if (feature.context?.city) rows.push({ label: 'City', value: feature.context.city.name });
+  if (feature.context?.district) {
+    rows.push({ label: 'District', value: feature.context.district.name });
+  }
+  ctx.panel.show({ kicker, title: feature.label, rows: [...rows, ...facts] });
 }
 
 /** Map feedback for the results of core commands. */
@@ -107,8 +228,20 @@ export function renderCore(result: CommandResult, ctx: ModeContext): void {
     case 'moved':
       surface.candidate(null);
       surface.highlight(result.to);
+      showFeature(
+        ctx,
+        result.to,
+        result.position
+          ? capitalize(result.to.noun) +
+              ' ' +
+              result.position.index +
+              ' of ' +
+              result.position.total
+          : 'Selected ' + result.to.noun,
+      );
       break;
     case 'layerChanged':
+      ctx.panel.show(null);
       surface.clear();
       surface.setFocusLayer(result.layerId);
       surface.fit([ctx.session.layer.order.bbox]);
@@ -129,6 +262,8 @@ export interface StartOptions {
   extensions?: Partial<Record<CommandId, CommandHandler>>;
   /** Map feedback for a result. Runs before the announcement. */
   render?(result: CommandResult): void;
+  /** Called after a setting changed and the shared plumbing has taken it in. */
+  onSettings?(settings: Settings, previous: Settings): void;
 }
 
 const HOST_ATTRIBUTES = ['role', 'aria-label', 'aria-roledescription', 'tabindex'] as const;
@@ -138,8 +273,22 @@ const HOST_ATTRIBUTES = ['role', 'aria-label', 'aria-roledescription', 'tabindex
  * application role. Returns a function that removes every one of them.
  */
 export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = {}): () => void {
-  const { host, registry, announcer, settings } = ctx;
+  const { host, registry, announcer, settings, menu } = ctx;
   const undo: (() => void)[] = [];
+
+  /**
+   * The binding for an input now. While the command menu is open only the menu bindings act;
+   * otherwise only the mode's own.
+   */
+  const bindingFor = (profile: InputProfileId, token: string): Binding | null => {
+    const inMenu = menu.isOpen;
+    return findBinding(
+      mode.bindings.filter((b) => (b.when === MENU_CONTEXT) === inMenu),
+      profile,
+      token,
+      inMenu ? MENU_CONTEXT : mode.context?.(),
+    );
+  };
 
   for (const b of mode.bindings) {
     if (!mode.commands.includes(b.command)) {
@@ -161,26 +310,162 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
     }
   });
 
+  // Settings every mode shares: the order of the layer and how the view moves.
+  const takeSettings = (s: Settings): void => {
+    ctx.session.orderKind = s.order;
+    ctx.surface.setMotion({ animate: s.motion, jumpShare: s.jumpShare });
+  };
+  takeSettings(settings.get());
+  undo.push(
+    settings.subscribe((s, previous) => {
+      takeSettings(s);
+      options.onSettings?.(s, previous);
+    }),
+  );
+
   for (const [id, handler] of Object.entries(options.extensions ?? {})) {
     undo.push(registry.register(id as CommandId, handler!));
   }
+
+  // One-switch auto-scan: a timer runs the command bound to the "scan" input, and the one
+  // switch runs the command bound to "switch1".
+  const scanner = new Scanner({
+    intervalMs: () => settings.get().scanMs,
+    tick: () => {
+      const binding = bindingFor('switch1', SCAN_INPUT);
+      if (!binding) return;
+      registry.run(binding.command, binding.args ?? {}, {
+        profile: 'switch1',
+        input: SCAN_INPUT,
+        auto: true,
+      });
+    },
+  });
+  const syncScanner = (s: Settings, previous?: Settings): void => {
+    if (s.profile !== 'switch1') scanner.stop();
+    else if (previous?.profile !== 'switch1') scanner.start();
+  };
+  syncScanner(settings.get());
+  undo.push(settings.subscribe(syncScanner));
+  undo.push(() => scanner.stop());
+  undo.push(
+    registry.register('scan.toggle', () => {
+      const command = 'scan.toggle';
+      const { profile, scanMs } = settings.get();
+      if (profile !== 'switch1') return { kind: 'blocked', command, reason: 'not-scanning' };
+      if (scanner.paused) scanner.resume();
+      else scanner.pause();
+      return { kind: 'scan', command, action: scanner.paused ? 'paused' : 'resumed', scanMs };
+    }),
+    registry.register('scan.speed', ({ delta }) => {
+      const command = 'scan.speed';
+      if (!delta) return { kind: 'blocked', command, reason: 'bad-arguments' };
+      // A positive delta is faster: less time on each item.
+      const next = settings.get().scanMs * (delta > 0 ? 0.8 : 1.25);
+      settings.set({ scanMs: Math.round(next / 50) * 50 });
+      return { kind: 'scan', command, action: 'speed', scanMs: settings.get().scanMs };
+    }),
+  );
+  // The command menu: its commands exist while a mode runs, and the mode adds its own items.
+  menu.setModeHooks({
+    items: () => mode.menuItems?.() ?? [],
+    scanState: () =>
+      settings.get().profile === 'switch1' ? (scanner.paused ? 'paused' : 'running') : null,
+  });
+  undo.push(() => menu.setModeHooks(null));
+  undo.push(
+    registry.register('menu.open', ({ page }) => menu.open('menu.open', page)),
+    registry.register('mode.settings', () => menu.open('mode.settings', 'settings')),
+    registry.register('menu.close', () => menu.close('menu.close')),
+    registry.register('menu.next', () => menu.move('menu.next', 1)),
+    registry.register('menu.prev', () => menu.move('menu.prev', -1)),
+    registry.register('menu.select', ({ itemId }) => menu.select('menu.select', itemId)),
+    registry.register('menu.pin', ({ itemId }) => menu.pin('menu.pin', itemId)),
+  );
+
+  // The scan only runs while the map has focus, so it never acts behind the person's back.
+  const onFocusOut = (event: FocusEvent): void => {
+    const next = event.relatedTarget as Node | null;
+    if (next && host.contains(next)) return;
+    scanner.suspend(true);
+    // A press in progress is dropped: its key up will never arrive here.
+    presses.reset();
+  };
+  const onFocusIn = (): void => scanner.suspend(false);
+  host.addEventListener('focusout', onFocusOut);
+  host.addEventListener('focusin', onFocusIn);
+  undo.push(() => {
+    host.removeEventListener('focusout', onFocusOut);
+    host.removeEventListener('focusin', onFocusIn);
+  });
+
+  /** Run what an input is bound to, as a plain press. */
+  const runBinding = (token: string): void => {
+    const profile = settings.get().profile;
+    if (profile === 'switch1' && scanner.paused) {
+      // While the scan is paused the one switch starts it again, and does nothing else.
+      registry.run('scan.toggle', {}, { profile, input: token });
+      return;
+    }
+    const binding = bindingFor(profile, token);
+    if (!binding) return;
+    registry.run(binding.command, binding.args ?? {}, { profile, input: token });
+    // After a press the next item gets its full time.
+    if (profile === 'switch1') scanner.restart();
+  };
+
+  // Press timing sits between the keys and the commands (docs/DESIGN.md section 11).
+  const presses = new PressInterpreter(
+    () => settings.get(),
+    (event) => {
+      const profile = settings.get().profile;
+      if (event.kind === 'press') {
+        runBinding(event.token);
+      } else if (event.kind === 'pattern') {
+        // The log says which pattern ran the command, and how many presses it took.
+        registry.run(
+          event.command,
+          {},
+          { profile, input: event.token, pattern: event.pattern, presses: event.presses },
+        );
+        if (profile === 'switch1') scanner.restart();
+      } else {
+        registry.noteIgnored({ profile, input: event.token }, event.reason);
+      }
+    },
+  );
+  undo.push(() => presses.reset());
+
+  /** True when the mode uses this input now, so the key is the mode's and not the page's. */
+  const isBound = (token: string): boolean => {
+    const profile = settings.get().profile;
+    return (profile === 'switch1' && scanner.paused) || bindingFor(profile, token) !== null;
+  };
 
   const onKeyDown = (event: KeyboardEvent): void => {
     const profile = settings.get().profile;
     const token = inputToken(event, profile);
     if (!token) return;
     if (token === EXIT_INPUT) {
+      // Escape always leaves, at once: it is never delayed or dropped by press timing.
       event.preventDefault();
       registry.run('mode.exit', {}, { profile, input: token });
       return;
     }
-    const binding = findBinding(mode.bindings, profile, token, mode.context?.());
-    if (!binding) return;
+    if (!isBound(token)) return;
     event.preventDefault();
-    registry.run(binding.command, binding.args ?? {}, { profile, input: token });
+    presses.down(token, event.repeat);
+  };
+  const onKeyUp = (event: KeyboardEvent): void => {
+    const token = inputToken(event, settings.get().profile);
+    if (token && token !== EXIT_INPUT) presses.up(token);
   };
   host.addEventListener('keydown', onKeyDown);
-  undo.push(() => host.removeEventListener('keydown', onKeyDown));
+  host.addEventListener('keyup', onKeyUp);
+  undo.push(() => {
+    host.removeEventListener('keydown', onKeyDown);
+    host.removeEventListener('keyup', onKeyUp);
+  });
 
   undo.push(
     registry.onResult((entry) => {
@@ -193,5 +478,6 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
   return () => {
     while (undo.length) undo.pop()!();
     ctx.surface.clear();
+    ctx.panel.show(null);
   };
 }

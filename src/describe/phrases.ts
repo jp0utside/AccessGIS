@@ -126,6 +126,7 @@ export function movedText(result: Moved, verbosity: Verbosity): string {
 
 type Candidate = Extract<CommandResult, { kind: 'candidate' }>;
 
+/** The arrow on offer: "Northeast, 0.4 miles: Belmont Library, in Belmont. Arrow 2 of 5." */
 export function candidateText(result: Candidate, verbosity: Verbosity): string {
   if (verbosity === 'brief') return result.target.label;
   return (
@@ -135,12 +136,34 @@ export function candidateText(result: Candidate, verbosity: Verbosity): string {
     ': ' +
     result.target.label +
     placeText(result.target, verbosity) +
-    '. Choice ' +
+    '. Arrow ' +
     result.index +
     ' of ' +
     result.total +
     '.'
   );
+}
+
+export function arrowCountText(count: number): string {
+  if (count === 0) return 'No arrows from here.';
+  return count === 1 ? '1 arrow.' : count + ' arrows.';
+}
+
+/**
+ * Landing on a feature in the arrow picker: its full information at once.
+ * "Belmont Library, in Belmont. 1110 Alameda de las Pulgas. Belmont. 5 arrows."
+ */
+export function landedText(
+  feature: FeatureFacts,
+  attributes: Fact[],
+  arrows: number,
+  verbosity: Verbosity,
+): string {
+  if (verbosity === 'brief') return feature.label;
+  const parts = [feature.label + placeText(feature, verbosity) + '.', factsText(attributes)];
+  if (verbosity === 'full') parts.push(nearestText(feature));
+  parts.push(arrowCountText(arrows));
+  return parts.filter(Boolean).join(' ');
 }
 
 export function cellText(cell: CellFacts, noun: Noun, verbosity: Verbosity): string {
@@ -157,6 +180,85 @@ export function cellText(cell: CellFacts, noun: Noun, verbosity: Verbosity): str
     countNoun(cell.count, noun) +
     '.'
   );
+}
+
+type CellMove = Extract<CommandResult, { kind: 'cell' }>;
+
+/** A move between cells. A new row of cells and the end of the layer are always said. */
+export function cellMoveText(result: CellMove, noun: Noun, verbosity: Verbosity): string {
+  const forward = result.command !== 'cell.prev';
+  let lead = '';
+  if (result.wrapped) {
+    lead = forward
+      ? 'End of the layer. Back to the first cell. '
+      : 'Start of the layer. Back to the last cell. ';
+  } else if (result.rowChanged) {
+    lead = forward ? 'Next row. ' : 'Previous row. ';
+  }
+  return lead + cellText(result.cell, noun, verbosity);
+}
+
+/** What a step in the reading order crossed, looked up from order.json by the mode. */
+export interface StepTransition {
+  forward: boolean;
+  /** The step went past the end of the layer and started again. */
+  wrapped: boolean;
+  /** The cell the step entered, when it left the old one. */
+  cell: CellFacts | null;
+  /** The new cell is in another row of cells. */
+  cellRowChanged: boolean;
+  /** Same cell, another row of features. */
+  rowChanged: boolean;
+}
+
+/**
+ * A step from feature to feature in the reading order.
+ * In a row: "Belmont Library, in Belmont. 21 of 34."
+ * To a new row: "Next row. South, 1.4 miles: Redwood City Main Library, in Redwood City."
+ * To a new cell: "Next cell. Cell 9 of 10: Menlo Park. East, 3 miles: ..."
+ * The drop to a new row and the end of the layer are said at every verbosity.
+ */
+export function readingStepText(result: Moved, t: StepTransition, verbosity: Verbosity): string {
+  const { to } = result;
+  const brief = verbosity === 'brief';
+  const parts: string[] = [];
+  if (t.wrapped) {
+    parts.push(
+      t.forward ? 'End of the layer. Back to the start.' : 'Start of the layer. Back to the end.',
+    );
+  } else if (t.cellRowChanged || t.rowChanged) {
+    parts.push(t.forward ? 'Next row.' : 'Previous row.');
+  } else if (t.cell) {
+    parts.push(t.forward ? 'Next cell.' : 'Previous cell.');
+  }
+  if (t.cell) {
+    const where = t.cell.places.length ? joinList(t.cell.places) : 'no named place';
+    parts.push(
+      brief
+        ? 'Cell ' + t.cell.index + '.'
+        : 'Cell ' + t.cell.index + ' of ' + t.cell.total + ': ' + where + '.',
+    );
+  }
+  if (brief) {
+    parts.push(to.label);
+    return parts.join(' ');
+  }
+  const name = to.label + placeText(to, verbosity) + '.';
+  const jumped = t.wrapped || t.cell !== null || t.rowChanged;
+  if (jumped && result.distanceM !== undefined && result.bearingDeg !== undefined) {
+    parts.push(
+      capitalize(directionWord(bearingDirection(result.bearingDeg))) +
+        ', ' +
+        distanceText(result.distanceM) +
+        ': ' +
+        name,
+    );
+  } else {
+    parts.push(name);
+  }
+  if (result.position) parts.push(result.position.index + ' of ' + result.position.total + '.');
+  if (verbosity === 'full') parts.push(nearestText(to));
+  return parts.filter(Boolean).join(' ');
 }
 
 type Described = Extract<CommandResult, { kind: 'described' }>;
@@ -217,7 +319,7 @@ const BLOCKED_TEXT: Record<BlockedReason, string> = {
   'no-history': 'No earlier place to go back to.',
   'unknown-feature': 'That place is not in this layer.',
   'unknown-layer': 'That layer is not in this scenario.',
-  'no-candidate': 'No direction chosen yet.',
+  'no-candidate': 'Nothing is chosen yet.',
   'not-in-cell': 'You are not inside a cell.',
   'already-in-cell': 'You are already inside this cell.',
   edge: 'Edge of the map.',
@@ -226,6 +328,9 @@ const BLOCKED_TEXT: Record<BlockedReason, string> = {
   'no-results': 'No results to step through.',
   'query-failed': 'The search did not work. Try again.',
   'bad-arguments': 'That did not work.',
+  'menu-closed': 'The menu is closed.',
+  'not-scanning': 'Scanning is only used with one switch.',
+  'cannot-pin': 'This item cannot be pinned.',
 };
 
 type Blocked = Extract<CommandResult, { kind: 'blocked' }>;
@@ -249,5 +354,105 @@ export function viewText(result: View): string | null {
       return result.target ? 'Map centered on ' + result.target.label + '.' : null;
     case 'step':
       return result.stepM ? 'Step is ' + distanceText(result.stepM) + '.' : null;
+  }
+}
+
+type Scan = Extract<CommandResult, { kind: 'scan' }>;
+
+/** "1.5 seconds", "1 second". */
+export function secondsText(ms: number): string {
+  const seconds = Math.round(ms / 100) / 10;
+  return seconds === 1 ? '1 second' : seconds + ' seconds';
+}
+
+export function scanText(result: Scan): string {
+  switch (result.action) {
+    case 'paused':
+      return 'Scanning paused. Press the switch to start it again.';
+    case 'resumed':
+      return 'Scanning.';
+    case 'speed':
+      return secondsText(result.scanMs) + ' on each item.';
+  }
+}
+
+type Around = Extract<CommandResult, { kind: 'around' }>;
+
+/** "Libraries around Belmont Library: San Carlos Library, 1.7 miles southeast; ..." */
+export function aroundText(result: Around): string {
+  if (result.items.length === 0) {
+    return 'No ' + result.noun.many + ' around ' + result.feature.label + '.';
+  }
+  return (
+    capitalize(result.noun.many) +
+    ' around ' +
+    result.feature.label +
+    ': ' +
+    result.items
+      .map(
+        (item) =>
+          item.label +
+          ', ' +
+          distanceText(item.distanceM) +
+          ' ' +
+          directionWord(bearingDirection(item.bearingDeg)),
+      )
+      .join('; ') +
+    '.'
+  );
+}
+
+type ContainedBy = Extract<CommandResult, { kind: 'containedBy' }>;
+
+/** How many zone names of one layer are said before "and N more". */
+const ZONES_SPOKEN = 3;
+
+/** "Belmont Library is inside: city or community Belmont; supervisor district District 3." */
+export function containedByText(result: ContainedBy): string {
+  if (result.zones.length === 0) {
+    return result.feature.label + ' is not inside any zone in this scenario.';
+  }
+  return (
+    result.feature.label +
+    ' is inside: ' +
+    result.zones
+      .map((zone) => {
+        const spoken = zone.names.slice(0, ZONES_SPOKEN);
+        const more = zone.names.length - spoken.length;
+        return zone.noun + ' ' + joinList(more > 0 ? [...spoken, more + ' more'] : spoken);
+      })
+      .join('; ') +
+    '.'
+  );
+}
+
+type MenuResult = Extract<CommandResult, { kind: 'menu' }>;
+
+function menuItemText(result: MenuResult, verbosity: Verbosity): string {
+  const item = result.item ?? result.menu.items[result.menu.index];
+  if (!item) return '';
+  const text = item.label + (item.value ? ': ' + item.value : '') + '.';
+  if (verbosity === 'brief') return text;
+  return text + ' ' + (result.menu.index + 1) + ' of ' + result.menu.items.length + '.';
+}
+
+/** What is said for a command menu result. The menu passes in everything that is said. */
+export function menuText(result: MenuResult, verbosity: Verbosity): string {
+  switch (result.action) {
+    case 'opened':
+    case 'page':
+      return result.menu.title + '. ' + menuItemText(result, verbosity);
+    case 'item':
+      return menuItemText(result, verbosity);
+    case 'changed':
+      return result.item ? result.item.label + ': ' + (result.item.value ?? '') + '.' : '';
+    case 'pinned':
+      return 'Pinned: ' + (result.item?.label ?? '') + '.';
+    case 'unpinned':
+      return 'Not pinned any more: ' + (result.item?.label ?? '') + '.';
+    case 'closed':
+      return 'Menu closed.';
+    case 'note':
+      return result.note ?? '';
   }
 }

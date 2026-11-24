@@ -4,12 +4,13 @@ import { scenarioDef } from '../data/catalog';
 import type { InputProfileId } from '../commands/types';
 import { PROFILES } from '../input/profiles';
 import type { Mode } from '../modes/types';
-import { h, exampleUrl, stageUrl } from './dom';
-import { renderPage } from './layout';
+import { h, exampleUrl, modeSelector, modeUrl, stageUrl } from './dom';
+import { modeChoices, renderPage } from './layout';
 
 const CONTEXT_LABEL: Record<string, string> = {
   cells: 'Moving between cells',
-  features: 'Inside a cell',
+  features: 'Stepping through places',
+  menu: 'In the command menu',
 };
 
 function keyTable(mode: Mode, profile: InputProfileId): HTMLElement {
@@ -58,7 +59,20 @@ export function renderExplainer(root: HTMLElement, mode: Mode, scenarioId: strin
   ];
   renderPage(
     root,
-    { title: mode.label, current: '/modes/' + mode.id + '?scenario=' + scenario.id },
+    { title: mode.label, current: 'modes' },
+    h(
+      'div',
+      { class: 'mode-row' },
+      h('span', { class: 'smallcaps', 'aria-hidden': 'true' }, 'Mode'),
+      modeSelector(modeChoices(), mode.id, (id) => modeUrl(id, scenario.id), { large: true }),
+      h('span', { class: 'spacer' }),
+      h(
+        'span',
+        { class: 'scenario' },
+        'Scenario ',
+        h('span', { class: 'chip' }, scenario.label.split(':')[0]!),
+      ),
+    ),
     h('h1', {}, mode.label),
     h('p', { class: 'lead' }, mode.summary),
     h(

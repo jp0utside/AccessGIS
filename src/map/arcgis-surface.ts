@@ -10,6 +10,7 @@ import esriConfig from '@arcgis/core/config';
 import Graphic from '@arcgis/core/Graphic';
 import EsriMap from '@arcgis/core/Map';
 import Extent from '@arcgis/core/geometry/Extent';
+import Point from '@arcgis/core/geometry/Point';
 import SpatialReference from '@arcgis/core/geometry/SpatialReference';
 import GeoJSONLayer from '@arcgis/core/layers/GeoJSONLayer';
 import GraphicsLayer from '@arcgis/core/layers/GraphicsLayer';
@@ -18,21 +19,40 @@ import type { FeatureFacts } from '../commands/types';
 import { layerDef } from '../data/catalog';
 import { DATA_ROOT } from '../data/load';
 import type { BBox, Direction8, ScenarioData } from '../data/types';
-import type { MapSurface } from './surface';
+import { hexToRgb, readFocusStyle, type FocusStyle } from '../a11y/focus-style';
+import {
+  planMove,
+  type ArrowSpec,
+  type MapSurface,
+  type MotionOptions,
+  type MoveKind,
+  type Travel,
+} from './surface';
 
-// Dark blue and white together keep 3:1 contrast against light and dark map content.
-const INK = [11, 46, 107, 1];
-const HALO = [255, 255, 255, 1];
-const CANDIDATE = [140, 45, 4, 1];
-
-const LAYER_STYLE: Record<string, { color: number[]; marker?: string; line?: string }> = {
-  libraries: { color: [0, 90, 156, 1], marker: 'circle' },
-  'caltrain-stations': { color: [120, 40, 110, 1], marker: 'square' },
-  'zip-points': { color: [60, 100, 30, 1], marker: 'diamond' },
-  'zip-areas': { color: [60, 100, 30, 1], line: 'short-dot' },
-  cities: { color: [90, 90, 90, 1], line: 'solid' },
-  'supervisor-districts': { color: [150, 80, 0, 1], line: 'long-dash' },
+// Layers are drawn in ink only (docs/UI.md, map styling). They differ by marker shape and by
+// line style, never by color. Diamonds are kept for neighbors on offer in the arrow picker.
+const LAYER_STYLE: Record<string, { marker?: string; line?: string }> = {
+  libraries: { marker: 'circle' },
+  'caltrain-stations': { marker: 'square' },
+  'zip-points': { marker: 'triangle' },
+  'zip-areas': { line: 'short-dot' },
+  cities: { line: 'dash' },
+  'supervisor-districts': { line: 'long-dash-dot' },
 };
+
+/** What the last highlight looked like, published on the map container for tests and review. */
+export interface MarkSpec {
+  kind: 'point' | 'area';
+  /** resting: the focused feature while the yellow cursor is on an arrow's target. */
+  role: 'focus' | 'candidate' | 'resting';
+  /** Yellow part: color and width in px. */
+  halo: string;
+  haloPx: number;
+  /** Near-black part: color and width in px. */
+  ring: string;
+  ringPx: number;
+  shape: 'ring' | 'diamond' | 'hatched-outline' | 'outline';
+}
 
 const UNIT: Record<Direction8, [number, number]> = {
   N: [0, 1],
@@ -68,20 +88,36 @@ export class ArcgisSurface implements MapSurface {
   };
   private readonly ready: Promise<void>;
   private readonly layers = new Map<string, GeoJSONLayer>();
+  /** Arrows are drawn under the marks, so rings and labels stay whole. */
+  private readonly lines = new GraphicsLayer({ listMode: 'hide' });
   private readonly marks = new GraphicsLayer({ listMode: 'hide' });
+  private readonly current: { highlight: FeatureFacts | null; candidate: FeatureFacts | null } = {
+    highlight: null,
+    candidate: null,
+  };
+  private markSeq = 0;
   private readonly shapes = new Map<string, Promise<Map<number, Rings>>>();
-  private readonly slots: Record<'highlight' | 'candidate' | 'outline' | 'region', Graphic[]> = {
+  private readonly slots: Record<
+    'highlight' | 'candidate' | 'outline' | 'region' | 'arrows',
+    Graphic[]
+  > = {
     highlight: [],
     candidate: [],
     outline: [],
     region: [],
+    arrows: [],
   };
+  private motion: MotionOptions = { animate: true, jumpShare: 0.5 };
+  /** Goes up with every change of view, so a slow move never overrides a newer one. */
+  private moves = 0;
   private destroyed = false;
+  /** Colors and widths from the style sheet, so map marks match the page focus styles. */
+  private style: FocusStyle = readFocusStyle();
   /** True when the SDK draws the focus region itself. */
   private sdkRegion = false;
 
   constructor(
-    container: HTMLElement,
+    private readonly container: HTMLElement,
     private readonly scenario: ScenarioData,
     options: ArcgisSurfaceOptions = {},
   ) {
@@ -93,20 +129,21 @@ export class ArcgisSurface implements MapSurface {
     );
     for (const id of drawOrder) {
       const def = layerDef(id);
-      const style = LAYER_STYLE[id] ?? { color: [80, 80, 80, 1], marker: 'circle', line: 'solid' };
+      const style = LAYER_STYLE[id] ?? { marker: 'circle', line: 'dash' };
+      const ink = this.style.ink;
       const symbol =
         def.geometry === 'point'
           ? {
               type: 'simple-marker',
               style: style.marker ?? 'circle',
-              size: 9,
-              color: style.color,
-              outline: { color: HALO, width: 1.5 },
+              size: '13px',
+              color: this.style.paper,
+              outline: { color: ink, width: '2px' },
             }
           : {
               type: 'simple-fill',
               color: [0, 0, 0, 0],
-              outline: { color: style.color, width: 1.25, style: style.line ?? 'solid' },
+              outline: { color: ink, width: '1.25px', style: style.line ?? 'dash' },
             };
       const layer = new GeoJSONLayer({
         url: DATA_ROOT + '/' + id + '/features.geojson',
@@ -121,7 +158,7 @@ export class ArcgisSurface implements MapSurface {
 
     const map = new EsriMap({
       ...(options.apiKey ? { basemap: 'arcgis/light-gray' } : {}),
-      layers: [...this.layers.values(), this.marks],
+      layers: [...this.layers.values(), this.lines, this.marks],
     });
 
     this.element = document.createElement('arcgis-map') as typeof this.element;
@@ -178,16 +215,32 @@ export class ArcgisSurface implements MapSurface {
     return new Extent({ xmin: w, ymin: s, xmax: e, ymax: n, spatialReference: { wkid: 4326 } });
   }
 
-  private goTo(view: MapView, target: unknown): Promise<unknown> {
+  private animated(): boolean {
+    return this.motion.animate && !reducedMotion();
+  }
+
+  private goTo(view: MapView, target: unknown, duration = 250): Promise<unknown> {
     return view
-      .goTo(target as never, reducedMotion() ? { animate: false } : { duration: 250 })
+      .goTo(target as never, this.animated() ? { duration } : { animate: false })
       .catch(() => undefined);
   }
 
+  /** Distance on screen between two places, in px, or null when the view cannot say. */
+  private screenDistance(view: MapView, travel: Travel): number | null {
+    const at = (p: [number, number]) =>
+      view.toScreen(new Point({ longitude: p[0], latitude: p[1] }));
+    const a = at(travel.from);
+    const b = at(travel.to);
+    if (!a || !b) return null;
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    return Number.isFinite(d) ? d : null;
+  }
+
   private setSlot(slot: keyof ArcgisSurface['slots'], graphics: Graphic[]): void {
-    this.marks.removeMany(this.slots[slot]);
+    const layer = slot === 'arrows' ? this.lines : this.marks;
+    layer.removeMany(this.slots[slot]);
     this.slots[slot] = graphics;
-    this.marks.addMany(graphics);
+    layer.addMany(graphics);
   }
 
   private shapesOf(layerId: string): Promise<Map<number, Rings>> {
@@ -209,45 +262,131 @@ export class ArcgisSurface implements MapSurface {
     return loading;
   }
 
-  /** A mark is always two strokes (white under dark) and a shape, never color alone. */
-  private async markFor(target: FeatureFacts, kind: 'focus' | 'candidate'): Promise<Graphic[]> {
-    const color = kind === 'focus' ? INK : CANDIDATE;
-    const lineStyle = kind === 'focus' ? 'solid' : 'dash';
+  private publish(slot: 'highlight' | 'candidate', spec: MarkSpec | null): void {
+    const name = slot === 'highlight' ? 'focusMark' : 'candidateMark';
+    if (spec) this.container.dataset[name] = JSON.stringify(spec);
+    else delete this.container.dataset[name];
+  }
+
+  /**
+   * A mark follows the focus standard (docs/UI.md): yellow and near-black together, plus a
+   * shape, never color alone. S4 for points: a near-black ring inside a yellow halo. S5 for
+   * areas: a wide yellow band under a near-black outline. The Milestone 1 shape cues stay:
+   * a ring for the focus, a diamond for a point on offer, hatching for a focused area.
+   */
+  private async markFor(
+    target: FeatureFacts,
+    role: MarkSpec['role'],
+  ): Promise<{ graphics: Graphic[]; spec: MarkSpec | null }> {
+    const st = (this.style = readFocusStyle());
     if (layerDef(target.layerId).geometry === 'point') {
       const geometry = { type: 'point', longitude: target.point[0], latitude: target.point[1] };
-      const ring = (size: number, width: number, c: number[], style = 'solid') =>
+      const shape = role === 'candidate' ? 'diamond' : 'circle';
+      const marker = (size: number, fill: string | number[], line: string | null, width = 0) =>
         new Graphic({
           geometry,
           symbol: {
             type: 'simple-marker',
-            style: kind === 'focus' ? 'circle' : 'diamond',
-            size,
-            color: [0, 0, 0, 0],
-            outline: { color: c, width, style },
+            style: shape,
+            size: size + 'px',
+            color: fill,
+            outline: line ? { color: line, width: width + 'px' } : null,
           },
         } as never);
-      return [ring(34, 9, HALO), ring(34, 4.5, color, lineStyle)];
+      // The ring sits just outside the layer's own marker; the halo sits outside the ring.
+      const ringSize = 30;
+      const haloSize = ringSize + st.ringPx + st.haloPx;
+      if (role === 'resting') {
+        // No yellow: the cursor is elsewhere. Solid ink with a thin ink ring on a paper line.
+        return {
+          graphics: [
+            marker(ringSize, [0, 0, 0, 0], st.paper, 5),
+            marker(ringSize, [0, 0, 0, 0], st.ink, 2),
+            marker(14, st.ink, st.paper, 1.5),
+          ],
+          spec: {
+            kind: 'point',
+            role,
+            halo: '',
+            haloPx: 0,
+            ring: st.ink,
+            ringPx: 2,
+            shape: 'ring',
+          },
+        };
+      }
+      const graphics = [
+        marker(haloSize, [0, 0, 0, 0], st.focus, st.haloPx),
+        marker(ringSize, [0, 0, 0, 0], st.text, st.ringPx),
+      ];
+      // The focused feature is also filled with solid ink.
+      if (role === 'focus') graphics.push(marker(14, st.ink, st.paper, 1.5));
+      return {
+        graphics,
+        spec: {
+          kind: 'point',
+          role,
+          halo: st.focus,
+          haloPx: st.haloPx,
+          ring: st.text,
+          ringPx: st.ringPx,
+          shape: role === 'focus' ? 'ring' : 'diamond',
+        },
+      };
     }
     const rings = (await this.shapesOf(target.layerId)).get(target.id);
-    if (!rings) return [];
+    if (!rings) return { graphics: [], spec: null };
     const geometry = { type: 'polygon', rings, spatialReference: { wkid: 4326 } };
-    const stroke = (width: number, c: number[], style: string, fill: number[], fillStyle: string) =>
+    const stroke = (width: number, c: string, fill: number[], fillStyle: string) =>
       new Graphic({
         geometry,
         symbol: {
           type: 'simple-fill',
           style: fillStyle,
           color: fill,
-          outline: { color: c, width, style },
+          outline: { color: c, width: width + 'px', style: 'solid' },
         },
       } as never);
-    return [
-      stroke(8, HALO, 'solid', [0, 0, 0, 0], 'solid'),
-      stroke(4, color, lineStyle, [color[0]!, color[1]!, color[2]!, 0.55], 'backward-diagonal'),
-    ];
+    const [r, g, b] = hexToRgb(st.text);
+    if (role === 'resting') {
+      const [ir, ig, ib] = hexToRgb(st.ink);
+      return {
+        graphics: [
+          stroke(st.outlinePx + 3, st.paper, [0, 0, 0, 0], 'solid'),
+          stroke(st.outlinePx, st.ink, [ir, ig, ib, 0.5], 'backward-diagonal'),
+        ],
+        spec: {
+          kind: 'area',
+          role,
+          halo: '',
+          haloPx: 0,
+          ring: st.ink,
+          ringPx: st.outlinePx,
+          shape: 'hatched-outline',
+        },
+      };
+    }
+    return {
+      graphics: [
+        stroke(st.bandPx, st.focus, [0, 0, 0, 0], 'solid'),
+        role === 'focus'
+          ? stroke(st.outlinePx, st.text, [r, g, b, 0.5], 'backward-diagonal')
+          : stroke(st.outlinePx, st.text, [0, 0, 0, 0], 'solid'),
+      ],
+      spec: {
+        kind: 'area',
+        role,
+        halo: st.focus,
+        haloPx: st.bandPx,
+        ring: st.text,
+        ringPx: st.outlinePx,
+        shape: role === 'focus' ? 'hatched-outline' : 'outline',
+      },
+    };
   }
 
-  private boxGraphics(bbox: BBox, color: number[], style: string): Graphic[] {
+  /** A grid cell or the search region: an ink box on a paper line, not a focus mark. */
+  private boxGraphics(bbox: BBox, cursor = false): Graphic[] {
     const [w, s, e, n] = bbox;
     const geometry = {
       type: 'polygon',
@@ -262,36 +401,64 @@ export class ArcgisSurface implements MapSurface {
       ],
       spatialReference: { wkid: 4326 },
     };
-    const stroke = (width: number, c: number[], lineStyle: string) =>
+    const stroke = (width: number, c: string) =>
       new Graphic({
         geometry,
         symbol: {
           type: 'simple-fill',
           color: [0, 0, 0, 0],
-          outline: { color: c, width, style: lineStyle },
+          outline: { color: c, width: width + 'px', style: 'solid' },
         },
       } as never);
-    return [stroke(7, HALO, 'solid'), stroke(3.5, color, style)];
+    if (cursor) {
+      // S5: a wide yellow band under a near-black outline.
+      const st = (this.style = readFocusStyle());
+      return [stroke(st.bandPx, st.focus), stroke(st.outlinePx, st.text)];
+    }
+    return [stroke(6, this.style.paper), stroke(2.5, this.style.ink)];
   }
 
   setFocusLayer(layerId: string): void {
     for (const [id, layer] of this.layers) layer.opacity = id === layerId ? 1 : 0.4;
   }
 
+  /**
+   * Draw the focus and the feature on offer together. Yellow marks one thing at a time: while
+   * a feature is on offer the cursor is there, and the focused feature rests in ink.
+   */
+  private redrawMarks(): void {
+    this.run(async () => {
+      const seq = ++this.markSeq;
+      const { highlight, candidate } = this.current;
+      const none = { graphics: [], spec: null };
+      const focus = highlight
+        ? await this.markFor(highlight, candidate ? 'resting' : 'focus')
+        : none;
+      const offer = candidate ? await this.markFor(candidate, 'candidate') : none;
+      if (seq !== this.markSeq) return;
+      this.setSlot('highlight', focus.graphics);
+      this.publish('highlight', focus.spec);
+      this.setSlot('candidate', offer.graphics);
+      this.publish('candidate', offer.spec);
+    });
+  }
+
   highlight(target: FeatureFacts | null): void {
-    this.run(async () =>
-      this.setSlot('highlight', target ? await this.markFor(target, 'focus') : []),
-    );
+    this.current.highlight = target;
+    this.redrawMarks();
   }
 
   candidate(target: FeatureFacts | null): void {
-    this.run(async () =>
-      this.setSlot('candidate', target ? await this.markFor(target, 'candidate') : []),
-    );
+    this.current.candidate = target;
+    this.redrawMarks();
   }
 
-  outline(bbox: BBox | null): void {
-    this.run(() => this.setSlot('outline', bbox ? this.boxGraphics(bbox, INK, 'solid') : []));
+  outline(bbox: BBox | null, cursor = false): void {
+    this.run(() => {
+      this.setSlot('outline', bbox ? this.boxGraphics(bbox, cursor) : []);
+      if (bbox) this.container.dataset.outline = cursor ? 'cursor' : 'plain';
+      else delete this.container.dataset.outline;
+    });
   }
 
   region(bbox: BBox | null): void {
@@ -328,14 +495,116 @@ export class ArcgisSurface implements MapSurface {
         }
       }
       // No SDK focus region: draw the square ourselves and center the view on it.
-      this.setSlot('region', this.boxGraphics(bbox, INK, 'solid'));
+      this.setSlot('region', this.boxGraphics(bbox));
       await this.goTo(view, extent.clone().expand(2.5));
     });
   }
 
-  fit(boxes: BBox[]): void {
+  /**
+   * Arrows from the focused feature to its neighbors (docs/UI.md, map styling): 2 px ink; the
+   * arrow on offer is 5 px with an arrowhead, and its target is named in a yellow box with a
+   * near-black border. Each line lies on a paper line so it shows on any basemap.
+   */
+  arrows(arrows: ArrowSpec[] | null): void {
+    this.run((view) => {
+      const st = (this.style = readFocusStyle());
+      const graphics: Graphic[] = [];
+      // The name sits above its target, or below it when the target is near the top edge.
+      const labelOffset = (a: ArrowSpec): string => {
+        const at = view.toScreen(new Point({ longitude: a.to[0], latitude: a.to[1] }));
+        return at && at.y < 70 ? '-44px' : '34px';
+      };
+      const line = (a: ArrowSpec, width: number, color: string, head: boolean) =>
+        new Graphic({
+          geometry: {
+            type: 'polyline',
+            paths: [[a.from, a.to]],
+            spatialReference: { wkid: 4326 },
+          },
+          symbol: {
+            type: 'simple-line',
+            color,
+            width: width + 'px',
+            cap: 'round',
+            ...(head ? { marker: { style: 'arrow', placement: 'end', color } } : {}),
+          },
+        } as never);
+      const at = (a: ArrowSpec) => ({ type: 'point', longitude: a.to[0], latitude: a.to[1] });
+      const list = arrows ?? [];
+      // Thin arrows first, so the arrow on offer is drawn over them.
+      for (const a of list.filter((x) => !x.active)) {
+        graphics.push(line(a, 5, st.paper, false), line(a, 2, st.ink, false));
+      }
+      for (const a of list.filter((x) => !x.active)) {
+        // A neighbor on offer later: a white diamond.
+        graphics.push(
+          new Graphic({
+            geometry: at(a),
+            symbol: {
+              type: 'simple-marker',
+              style: 'diamond',
+              size: '15px',
+              color: st.paper,
+              outline: { color: st.ink, width: '2px' },
+            },
+          } as never),
+        );
+      }
+      for (const a of list.filter((x) => x.active)) {
+        graphics.push(
+          line(a, 9, st.paper, false),
+          line(a, 5, st.ink, true),
+          new Graphic({
+            geometry: at(a),
+            symbol: {
+              type: 'text',
+              text: a.label,
+              color: st.text,
+              backgroundColor: st.focus,
+              borderLineColor: st.text,
+              borderLineSize: 1.5,
+              yoffset: labelOffset(a),
+              font: { size: '14px', weight: 'bold', family: 'sans-serif' },
+            },
+          } as never),
+        );
+      }
+      this.setSlot('arrows', graphics);
+      this.container.dataset.arrows = String(list.length);
+    });
+  }
+
+  setMotion(options: MotionOptions): void {
+    this.motion = options;
+  }
+
+  fit(boxes: BBox[], travel?: Travel): void {
     if (boxes.length === 0) return;
-    this.run((view) => this.goTo(view, this.extentOf(boxes).expand(1.25)));
+    this.run(async (view) => {
+      const move = ++this.moves;
+      const target = this.extentOf(boxes).expand(1.25);
+      const kind: MoveKind = planMove({
+        distancePx: travel ? this.screenDistance(view, travel) : null,
+        viewWidthPx: view.width,
+        jumpShare: this.motion.jumpShare,
+        animate: this.animated(),
+      });
+      const distancePx = travel ? this.screenDistance(view, travel) : null;
+      this.container.dataset.lastMove = kind;
+      this.container.dataset.lastMovePx = distancePx === null ? '' : String(Math.round(distancePx));
+      if (kind === 'travel' && travel) {
+        // Zoom out until both ends of the move are in view, then go in on the new place.
+        const both = this.extentOf([
+          [travel.from[0], travel.from[1], travel.from[0], travel.from[1]],
+          [travel.to[0], travel.to[1], travel.to[0], travel.to[1]],
+        ]).union(target);
+        await this.goTo(view, both.expand(1.15), 450);
+        if (move !== this.moves || this.destroyed) return;
+        await this.goTo(view, target, 450);
+        return;
+      }
+      await this.goTo(view, target);
+    });
   }
 
   zoom(dir: 'in' | 'out'): void {
@@ -356,13 +625,18 @@ export class ArcgisSurface implements MapSurface {
   }
 
   clear(): void {
+    // What is marked is forgotten at once, so a mark asked for right after is not lost.
+    this.current.highlight = null;
+    this.current.candidate = null;
+    this.markSeq++;
     this.run((view) => {
-      for (const slot of Object.keys(this.slots) as (keyof ArcgisSurface['slots'])[]) {
-        this.setSlot(slot, []);
-      }
+      for (const slot of ['outline', 'region', 'arrows'] as const) this.setSlot(slot, []);
+      delete this.container.dataset.arrows;
+      delete this.container.dataset.outline;
       const sdk = view as MapView & { focusRegionVisible?: boolean };
       if (this.sdkRegion) sdk.focusRegionVisible = false;
     });
+    this.redrawMarks();
   }
 
   destroy(): void {

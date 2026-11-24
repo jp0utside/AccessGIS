@@ -2,13 +2,14 @@
 // beside it (docs/DESIGN.md section 4). Run with: npm run decorate
 //
 // Writes per layer: index.json, neighbors.json, order.json, containment.json, context.json,
-// salience.json. These files are build output: never edit them by hand.
+// salience.json, around.json. These files are build output: never edit them by hand.
 
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LAYERS, SCENARIOS, layerDef } from '../src/data/catalog';
 import type {
+  AroundFile,
   ContainmentFile,
   ContextFile,
   IndexEntry,
@@ -19,12 +20,16 @@ import type {
   SalienceFile,
 } from '../src/data/types';
 import {
+  AROUND_COUNT,
   buildContext,
   buildIndex,
   buildOrder,
   buildSalience,
   containmentIn,
+  nearestIn,
+  pointAdjacency,
   pointNeighbors,
+  polygonAdjacency,
   polygonNeighbors,
   prepareZoneLayer,
   type AnyFeature,
@@ -91,6 +96,21 @@ async function main(): Promise<void> {
               features: polygonNeighbors(l.index, l.features as PolyFeature[]),
             };
 
+      // Adjacency for the arrow picker: every feature next to each feature, and every
+      // feature reachable from every other one.
+      const adjacency =
+        def.geometry === 'point'
+          ? pointAdjacency(l.index)
+          : { adjacent: polygonAdjacency(l.index, neighbors.features), trimLinksOverM: undefined };
+      for (const f of l.index) {
+        neighbors.features[String(f.id)]!.adjacent = adjacency.adjacent.get(f.id) ?? [];
+      }
+      if (adjacency.trimLinksOverM !== undefined) {
+        neighbors.trimLinksOverM = adjacency.trimLinksOverM;
+      }
+      const links = [...adjacency.adjacent.values()];
+      const bridges = links.flat().filter((link) => link.via === 'bridge').length / 2;
+
       const containment: ContainmentFile = { ...base, features: {} };
       for (const f of l.index) containment.features[String(f.id)] = {};
       for (const zone of zones.values()) {
@@ -123,6 +143,15 @@ async function main(): Promise<void> {
         ...buildSalience(def, l.index, l.features, order.center),
       };
 
+      // What is around each feature, in every layer of the scenario (for info.around).
+      const around: AroundFile = { ...base, count: AROUND_COUNT, features: {} };
+      for (const f of l.index) around.features[String(f.id)] = {};
+      for (const other of layers) {
+        const nearest = nearestIn(l.index, other.index, other.id === l.id);
+        for (const [fid, list] of Object.entries(nearest)) around.features[fid]![other.id] = list;
+      }
+
+      await writeJSON(l.id, 'around.json', around);
       await writeJSON(l.id, 'index.json', index);
       await writeJSON(l.id, 'neighbors.json', neighbors);
       await writeJSON(l.id, 'order.json', order);
@@ -136,7 +165,9 @@ async function main(): Promise<void> {
       console.log(
         `${l.id.padEnd(22)} features=${l.index.length} cells=${order.cells.length} ` +
           `largestCell=${Math.max(...order.cells.map((c) => c.featureIds.length))} ` +
-          `withoutNeighbors=${noNeighbor} salience=${salience.basis} (${Date.now() - t0} ms)`,
+          `withoutNeighbors=${noNeighbor} arrows=${Math.min(...links.map((x) => x.length))}-` +
+          `${Math.max(...links.map((x) => x.length))} bridges=${bridges} ` +
+          `salience=${salience.basis} (${Date.now() - t0} ms)`,
       );
     }
   }

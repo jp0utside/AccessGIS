@@ -9,8 +9,9 @@ import { CommandRegistry } from '../../src/commands/registry';
 import { loadScenario, type ReadJSON } from '../../src/data/load';
 import type { ScenarioData } from '../../src/data/types';
 import { RecordingSurface } from '../../src/map/surface';
+import { MenuController } from '../../src/menu/menu';
 import { ModeManager } from '../../src/modes/manager';
-import type { Mode, ModeContext } from '../../src/modes/types';
+import type { Mode, ModeContext, PanelContent } from '../../src/modes/types';
 import { Session } from '../../src/session/session';
 import { SettingsStore, type Settings } from '../../src/session/settings';
 
@@ -28,11 +29,15 @@ export function loadStarter(): Promise<ScenarioData> {
 export interface Harness {
   ctx: ModeContext;
   surface: RecordingSurface;
+  /** What the details panel was last asked to show. */
+  panel: { content: PanelContent | null };
   manager: ModeManager;
   host: HTMLElement;
   left: Mode[];
   /** Press a key on the host, as the current input profile would see it. */
   press(key: string, init?: KeyboardEventInit): KeyboardEvent;
+  /** Let a key go. */
+  release(key: string): void;
   lastSaid(): string;
   said(): string[];
   dispose(): void;
@@ -47,12 +52,17 @@ export async function makeHarness(settings: Partial<Settings> = {}): Promise<Har
   const announcer = new Announcer();
   const surface = new RecordingSurface();
   const removeCore = registerCoreCommands(registry, session);
+  const panel: Harness['panel'] = { content: null };
+  const store = new SettingsStore(settings);
+  const menu = new MenuController({ session, settings: store, registry, embedded: false });
   const ctx: ModeContext = {
     session,
     registry,
     announcer,
     surface,
-    settings: new SettingsStore(settings),
+    menu,
+    panel: { show: (content) => void (panel.content = content) },
+    settings: store,
     host,
     embedded: false,
   };
@@ -61,6 +71,7 @@ export async function makeHarness(settings: Partial<Settings> = {}): Promise<Har
   return {
     ctx,
     surface,
+    panel,
     manager,
     host,
     left,
@@ -68,6 +79,9 @@ export async function makeHarness(settings: Partial<Settings> = {}): Promise<Har
       const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
       host.dispatchEvent(event);
       return event;
+    },
+    release(key) {
+      host.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true }));
     },
     lastSaid: () => announcer.history[announcer.history.length - 1]?.text ?? '',
     said: () => announcer.history.map((a) => a.text),
@@ -129,6 +143,10 @@ export async function expectCleanTeardown(make: () => Mode): Promise<void> {
   h.press('ArrowRight');
   h.press('Enter');
   h.press('h');
+  // Leave with the command menu open on a sub page.
+  h.press('m');
+  h.ctx.registry.run('menu.select', { itemId: 'settings' });
+  expect(h.ctx.menu.isOpen).toBe(true);
   h.manager.exit();
 
   // Listeners: everything added was removed.
@@ -139,6 +157,9 @@ export async function expectCleanTeardown(make: () => Mode): Promise<void> {
   // Live regions: only the announcer's, and they are empty.
   expect(document.querySelectorAll('[aria-live]').length).toBe(liveBefore);
   for (const el of h.ctx.announcer.elements) expect(el.textContent).toBe('');
+  // The details panel is empty again, and the command menu is closed.
+  expect(h.panel.content).toBeNull();
+  expect(h.ctx.menu.isOpen).toBe(false);
   // The host is as it was, and nothing was left in the page.
   expect(h.host.getAttributeNames().sort().join(',')).toBe(attrsBefore);
   expect(document.body.querySelectorAll('*').length).toBe(nodesBefore);

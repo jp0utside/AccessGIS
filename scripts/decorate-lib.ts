@@ -8,22 +8,28 @@ import {
   booleanPointInPolygon,
   centerOfMass,
   distance as turfDistance,
+  featureCollection,
+  point as turfPoint,
   pointOnFeature,
+  tin,
 } from '@turf/turf';
 import type { Feature, MultiPolygon, Point, Polygon, Position } from 'geojson';
 import {
   DIRECTIONS,
+  type AdjacentLink,
   type BBox,
   type CellEntry,
   type ContainmentFile,
   type ContextEntry,
   type Direction8,
   type FeatureId,
+  type Hop,
   type IndexEntry,
   type LonLat,
   type NeighborEntry,
   type NeighborLink,
   type OrderFile,
+  type OrderSequence,
   type SalienceFile,
   type ZoneHit,
 } from '../src/data/types';
@@ -150,7 +156,7 @@ export function pointNeighbors(index: IndexEntry[]): Record<string, NeighborEntr
         sectors[sector] = { id: b.id, distanceM: roundM(d), bearingDeg: roundDeg(brg) };
       }
     }
-    out[String(a.id)] = { sectors };
+    out[String(a.id)] = { sectors, adjacent: [] };
   }
   return out;
 }
@@ -322,9 +328,164 @@ export function polygonNeighbors(
       const sector = sectorOf(link.bearingDeg);
       if (!sectors[sector]) sectors[sector] = link;
     }
-    out[String(e.id)] = { sectors, borders };
+    out[String(e.id)] = { sectors, borders, adjacent: [] };
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Adjacency: the features next to each feature, for the arrow picker
+// ---------------------------------------------------------------------------
+
+/** Natural neighbor links longer than this many times the median link are dropped. */
+export const TRIM_FACTOR = 3;
+
+type Pair = [a: FeatureId, b: FeatureId, via: AdjacentLink['via']];
+
+/**
+ * Pairs of natural neighbors among points: the edges of the Delaunay triangulation, computed
+ * on a flat projection in meters. Points at the same spot (closer than 1 meter) are left out
+ * here and linked up by `connect`.
+ */
+export function naturalNeighborPairs(index: IndexEntry[]): { a: FeatureId; b: FeatureId }[] {
+  const lat0 = index.reduce((s, e) => s + e.point[1], 0) / Math.max(1, index.length);
+  const project = makeProjector(lat0);
+  const unique: IndexEntry[] = [];
+  for (const f of index) {
+    if (!unique.some((u) => distanceM(u.point, f.point) < 1)) unique.push(f);
+  }
+  if (unique.length < 3) return [];
+  const triangles = tin(
+    featureCollection(unique.map((f, i) => turfPoint(project(f.point), { i }))),
+    'i',
+  );
+  const seen = new Set<string>();
+  const pairs: { a: FeatureId; b: FeatureId }[] = [];
+  for (const t of triangles.features) {
+    const { a, b, c } = t.properties as { a: number; b: number; c: number };
+    for (const [i, j] of [
+      [a, b],
+      [b, c],
+      [c, a],
+    ] as const) {
+      const key = Math.min(i, j) + ':' + Math.max(i, j);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      pairs.push({ a: unique[i]!.id, b: unique[j]!.id });
+    }
+  }
+  return pairs;
+}
+
+/** Drop the very long links: those longer than TRIM_FACTOR times the median link. */
+export function trimLongPairs<T extends { a: FeatureId; b: FeatureId }>(
+  pairs: T[],
+  lengthOf: (pair: T) => number,
+): { kept: T[]; limitM: number } {
+  if (pairs.length === 0) return { kept: [], limitM: 0 };
+  const lengths = pairs.map(lengthOf).sort((x, y) => x - y);
+  const limitM = lengths[Math.floor(lengths.length / 2)]! * TRIM_FACTOR;
+  return { kept: pairs.filter((p) => lengthOf(p) <= limitM), limitM: roundM(limitM) };
+}
+
+/**
+ * Add bridge links until every feature can be reached from every other one. Each bridge is the
+ * shortest link, between feature points, from one group to a feature outside it.
+ */
+export function connect(index: IndexEntry[], pairs: Pair[]): Pair[] {
+  const out = [...pairs];
+  const group = new Map<FeatureId, FeatureId>(index.map((f) => [f.id, f.id]));
+  const find = (id: FeatureId): FeatureId => {
+    let root = id;
+    while (group.get(root) !== root) root = group.get(root)!;
+    group.set(id, root);
+    return root;
+  };
+  for (const [a, b] of out) group.set(find(a), find(b));
+  for (;;) {
+    const roots = new Set(index.map((f) => find(f.id)));
+    if (roots.size <= 1) break;
+    // Join the first feature's group to the nearest feature outside it, and repeat.
+    const first = find(index[0]!.id);
+    let best: { a: FeatureId; b: FeatureId; d: number } | null = null;
+    for (const a of index) {
+      if (find(a.id) !== first) continue;
+      for (const b of index) {
+        if (find(b.id) === first) continue;
+        const d = distanceM(a.point, b.point);
+        if (!best || d < best.d) best = { a: a.id, b: b.id, d };
+      }
+    }
+    if (!best) break;
+    out.push([best.a, best.b, 'bridge']);
+    group.set(find(best.a), find(best.b));
+  }
+  return out;
+}
+
+/** Turn pairs into each feature's list of links, clockwise from north. */
+export function adjacencyFrom(
+  index: IndexEntry[],
+  pairs: Pair[],
+  sharedBorderM: (a: FeatureId, b: FeatureId) => number | undefined = () => undefined,
+): Map<FeatureId, AdjacentLink[]> {
+  const byId = new Map(index.map((f) => [f.id, f]));
+  const out = new Map<FeatureId, AdjacentLink[]>(index.map((f) => [f.id, []]));
+  const add = (from: FeatureId, to: FeatureId, via: AdjacentLink['via']): void => {
+    const list = out.get(from)!;
+    if (list.some((l) => l.id === to)) return;
+    const a = byId.get(from)!.point;
+    const b = byId.get(to)!.point;
+    const d = distanceM(a, b);
+    const shared = sharedBorderM(from, to);
+    list.push({
+      id: to,
+      distanceM: roundM(d),
+      bearingDeg: roundDeg(d < 1 ? 0 : bearingDeg(a, b)),
+      ...(shared === undefined ? {} : { sharedBorderM: shared }),
+      via,
+    });
+  };
+  for (const [a, b, via] of pairs) {
+    add(a, b, via);
+    add(b, a, via);
+  }
+  for (const list of out.values()) list.sort((x, y) => x.bearingDeg - y.bearingDeg || x.id - y.id);
+  return out;
+}
+
+/** Points: natural neighbors, trimmed of very long links, then bridged so all are reachable. */
+export function pointAdjacency(index: IndexEntry[]): {
+  adjacent: Map<FeatureId, AdjacentLink[]>;
+  trimLinksOverM: number;
+} {
+  const byId = new Map(index.map((f) => [f.id, f]));
+  const { kept, limitM } = trimLongPairs(naturalNeighborPairs(index), (p) =>
+    distanceM(byId.get(p.a)!.point, byId.get(p.b)!.point),
+  );
+  const pairs = connect(
+    index,
+    kept.map((p): Pair => [p.a, p.b, 'natural']),
+  );
+  return { adjacent: adjacencyFrom(index, pairs), trimLinksOverM: limitM };
+}
+
+/** Polygons: shared borders, then bridged so features with no shared border are reachable. */
+export function polygonAdjacency(
+  index: IndexEntry[],
+  neighbors: Record<string, NeighborEntry>,
+): Map<FeatureId, AdjacentLink[]> {
+  const pairs: Pair[] = [];
+  for (const f of index) {
+    for (const link of neighbors[String(f.id)]?.borders ?? []) {
+      if (f.id < link.id) pairs.push([f.id, link.id, 'border']);
+    }
+  }
+  return adjacencyFrom(
+    index,
+    connect(index, pairs),
+    (a, b) => neighbors[String(a)]?.borders?.find((l) => l.id === b)?.sharedBorderM,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -350,6 +511,53 @@ export function hilbertIndex(order: number, x: number, y: number): number {
 }
 
 const FINE_ORDER = 10;
+
+/**
+ * Split features into rows for the reading order. Features are taken from north to south. A
+ * row starts at its northernmost feature and takes every feature whose point is no more than
+ * `bandM` south of it, so points whose y values differ only slightly are side by side. Each
+ * row is then ordered from west to east.
+ */
+export function rowsOf(
+  entries: Pick<IndexEntry, 'id' | 'point'>[],
+  bandM: number,
+  mPerDegLat: number,
+): FeatureId[][] {
+  const sorted = [...entries].sort(
+    (a, b) => b.point[1] - a.point[1] || a.point[0] - b.point[0] || a.id - b.id,
+  );
+  const rows: Pick<IndexEntry, 'id' | 'point'>[][] = [];
+  let anchorLat = Infinity;
+  for (const f of sorted) {
+    if (rows.length === 0 || (anchorLat - f.point[1]) * mPerDegLat > bandM) {
+      rows.push([]);
+      anchorLat = f.point[1];
+    }
+    rows[rows.length - 1]!.push(f);
+  }
+  return rows.map((row) =>
+    row
+      .sort((a, b) => a.point[0] - b.point[0] || b.point[1] - a.point[1] || a.id - b.id)
+      .map((f) => f.id),
+  );
+}
+
+function hopsOf(order: FeatureId[], pointOf: (id: FeatureId) => LonLat) {
+  const next: Record<string, Hop> = {};
+  const prev: Record<string, Hop> = {};
+  const hop = (a: FeatureId, b: FeatureId): Hop => {
+    const d = distanceM(pointOf(a), pointOf(b));
+    return {
+      distanceM: roundM(d),
+      bearingDeg: roundDeg(d < 1 ? 0 : bearingDeg(pointOf(a), pointOf(b))),
+    };
+  };
+  order.forEach((id, i) => {
+    next[String(id)] = hop(id, order[(i + 1) % order.length]!);
+    prev[String(id)] = hop(id, order[(i - 1 + order.length) % order.length]!);
+  });
+  return { next, prev };
+}
 
 export function buildOrder(
   def: LayerDef,
@@ -422,6 +630,10 @@ export function buildOrder(
         id,
         col: g.col,
         row: g.row,
+        center: [
+          roundCoord(w + (g.col + 0.5) * dLon),
+          roundCoord(s + (g.row + 0.5) * dLat),
+        ] as LonLat,
         hilbert: hilbertIndex(gridOrder, g.col, g.row),
         bbox: cellBox(g.col, g.row, g.col, g.row),
         viewBbox: cellBox(g.col - 1, g.row - 1, g.col + 1, g.row + 1),
@@ -434,7 +646,58 @@ export function buildOrder(
   // Feature order follows the cells, so stepping never leaves a cell before it is finished.
   const order = cells.flatMap((c) => c.featureIds);
 
-  return { cellSizeM: def.cellSizeM, bbox, center, gridCols, gridRows, features, order, cells };
+  // The three orders (docs/DESIGN.md section 4). Cells are rows of the grid, top to bottom.
+  const byId = new Map(index.map((f) => [f.id, f]));
+  const pointOf = (id: FeatureId): LonLat => byId.get(id)!.point;
+  const cellRows = [...new Set(cells.map((c) => c.row))].sort((a, b) => b - a);
+  const sequence = (kind: 'reading' | 'snake' | 'hilbert'): OrderSequence => {
+    const cellIds: string[] = [];
+    const rows: Record<string, FeatureId[][]> = {};
+    if (kind === 'hilbert') {
+      for (const c of cells) {
+        cellIds.push(c.id);
+        rows[c.id] = [c.featureIds];
+      }
+    } else {
+      cellRows.forEach((gridRow, rowNumber) => {
+        // Snake: every second row of cells runs east to west, and so do the rows inside them.
+        const reversed = kind === 'snake' && rowNumber % 2 === 1;
+        const inRow = cells.filter((c) => c.row === gridRow).sort((a, b) => a.col - b.col);
+        if (reversed) inRow.reverse();
+        for (const c of inRow) {
+          const bands = rowsOf(
+            c.featureIds.map((id) => byId.get(id)!),
+            def.rowBandM,
+            mPerDegLat,
+          );
+          cellIds.push(c.id);
+          rows[c.id] =
+            kind === 'snake'
+              ? bands.map((band, i) => ((i % 2 === 1) !== reversed ? [...band].reverse() : band))
+              : bands;
+        }
+      });
+    }
+    const seqOrder = cellIds.flatMap((id) => rows[id]!.flat());
+    return { cells: cellIds, rows, order: seqOrder, ...hopsOf(seqOrder, pointOf) };
+  };
+
+  return {
+    cellSizeM: def.cellSizeM,
+    bbox,
+    center,
+    gridCols,
+    gridRows,
+    features,
+    order,
+    cells,
+    rowBandM: def.rowBandM,
+    sequences: {
+      reading: sequence('reading'),
+      snake: sequence('snake'),
+      hilbert: sequence('hilbert'),
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -570,6 +833,35 @@ export function buildContext(
       district: nameIn(districtLayer, f.id),
       nearestNamed: nearest,
     };
+  }
+  return out;
+}
+
+/** How many nearby features around.json keeps per layer. */
+export const AROUND_COUNT = 3;
+
+/**
+ * For each feature, the nearest features of one layer (its own or another), nearest first.
+ * Distances and bearings are between feature points; for polygons that is the inside point.
+ */
+export function nearestIn(
+  index: IndexEntry[],
+  others: IndexEntry[],
+  sameLayer: boolean,
+  count = AROUND_COUNT,
+): Record<string, NeighborLink[]> {
+  const out: Record<string, NeighborLink[]> = {};
+  for (const f of index) {
+    out[String(f.id)] = others
+      .filter((o) => !(sameLayer && o.id === f.id))
+      .map((o) => ({ o, d: distanceM(f.point, o.point) }))
+      .sort((a, b) => a.d - b.d || a.o.id - b.o.id)
+      .slice(0, count)
+      .map(({ o, d }) => ({
+        id: o.id,
+        distanceM: roundM(d),
+        bearingDeg: roundDeg(d < 1 ? 0 : bearingDeg(f.point, o.point)),
+      }));
   }
   return out;
 }

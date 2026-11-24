@@ -21,6 +21,11 @@ export interface LayerDef {
   url: string;
   /** Grid cell size for order.json. */
   cellSizeM: number;
+  /**
+   * Row band for the reading order: inside a cell, features whose points lie within this many
+   * meters north to south of the row's first feature count as one row (docs/DESIGN.md section 4).
+   */
+  rowBandM: number;
   /** False when features have no name of their own (they are then never a "nearest named" place). */
   named: boolean;
   /** What this layer contributes to context.json for features of other layers. */
@@ -52,6 +57,7 @@ export const LAYERS: LayerDef[] = [
     expectedCount: 33,
     url: `${BASE}/Zip_Code_Areas/FeatureServer/0`,
     cellSizeM: 12000,
+    rowBandM: 1500,
     named: true,
     salience: 'population',
     label: (p) => `Zip ${text(p.ZIP_CODE)}, ${text(p.PO_NAME)}`,
@@ -72,6 +78,7 @@ export const LAYERS: LayerDef[] = [
     expectedCount: 38,
     url: `${BASE}/Zip_Code_Points/FeatureServer/0`,
     cellSizeM: 10000,
+    rowBandM: 1250,
     named: true,
     salience: 'distance-from-center',
     label: (p) => `Zip ${text(p.ZIP_CODE)}, ${text(p.PO_NAME)}`,
@@ -92,6 +99,7 @@ export const LAYERS: LayerDef[] = [
     expectedCount: 33,
     url: `${BASE}/Caltrain_Railway_Stations/FeatureServer/0`,
     cellSizeM: 15000,
+    rowBandM: 2000,
     // The service has no name field: only an object id.
     named: false,
     salience: 'distance-from-center',
@@ -106,6 +114,7 @@ export const LAYERS: LayerDef[] = [
     expectedCount: 34,
     url: `${BASE}/Libraries/FeatureServer/0`,
     cellSizeM: 8000,
+    rowBandM: 1000,
     named: true,
     salience: 'distance-from-center',
     label: (p) => text(p.Name),
@@ -130,6 +139,7 @@ export const LAYERS: LayerDef[] = [
     expectedCount: 5,
     url: `${BASE}/Supervisor_Districts/FeatureServer/0`,
     cellSizeM: 30000,
+    rowBandM: 4000,
     named: true,
     zoneRole: 'district',
     salience: 'area',
@@ -150,6 +160,7 @@ export const LAYERS: LayerDef[] = [
     expectedCount: 55,
     url: `${BASE}/City_Boundaries_SMC/FeatureServer/0`,
     cellSizeM: 10000,
+    rowBandM: 1250,
     named: true,
     zoneRole: 'city',
     salience: 'area',

@@ -4,7 +4,8 @@
 import { layerDef } from '../data/catalog';
 import type { Session } from '../session/session';
 import type { CommandRegistry } from './registry';
-import type { CommandArgs, CommandId, CommandResult, Fact } from './types';
+import type { FeatureId } from '../data/types';
+import type { CommandArgs, CommandId, CommandResult, DescribeLevel, Fact } from './types';
 
 const formatValue = (value: string | number | null | undefined): string => {
   if (value === null || value === undefined) return '';
@@ -12,15 +13,42 @@ const formatValue = (value: string | number | null | undefined): string => {
   return value;
 };
 
+/** The attribute facts of a feature at a description level, read from the snapshot. */
+export function describeFacts(
+  session: Session,
+  id: FeatureId,
+  level: DescribeLevel,
+  layerId = session.layerId,
+): Fact[] {
+  if (level === 'short') return [];
+  const props = session.layerOf(layerId).features.get(id)?.properties ?? {};
+  return layerDef(layerId)
+    .describe[level].map((s) => ({ label: s.label, value: formatValue(props[s.field]) }))
+    .filter((f) => f.value !== '');
+}
+
 /** Core commands that are in the vocabulary but not built yet. They report "not available". */
 export const NOT_YET_AVAILABLE: CommandId[] = [
   'focus.parent',
   'focus.child',
-  'info.around',
-  'info.containedBy',
   'filter.set',
   'filter.clear',
+];
+
+/**
+ * Core commands whose handlers belong to a running mode, not to the session: they need its
+ * scan timer or its command menu. src/modes/base.ts registers them.
+ */
+export const REGISTERED_BY_MODE: CommandId[] = [
+  'scan.toggle',
+  'scan.speed',
   'mode.settings',
+  'menu.open',
+  'menu.close',
+  'menu.next',
+  'menu.prev',
+  'menu.select',
+  'menu.pin',
 ];
 
 export function registerCoreCommands(registry: CommandRegistry, session: Session): () => void {
@@ -44,7 +72,10 @@ export function registerCoreCommands(registry: CommandRegistry, session: Session
     }
     const from = session.focusFacts();
     const toId = ids[next]!;
-    const link = from ? session.linkBetween(from.id, toId) : null;
+    // The step's distance and bearing were computed in the build step, for the layer's order
+    // or for a neighbor link.
+    const hops = session.scope ? null : session.sequence()[forward ? 'next' : 'prev'];
+    const link = from ? (hops?.[String(from.id)] ?? session.linkBetween(from.id, toId)) : null;
     session.setFocus(toId);
     return {
       kind: 'moved',
@@ -62,7 +93,7 @@ export function registerCoreCommands(registry: CommandRegistry, session: Session
     if (!layerId || !session.scenario.layers.has(layerId))
       return { kind: 'blocked', command, reason: 'unknown-layer' };
     session.setLayer(layerId);
-    const first = session.layer.order.order[0];
+    const first = session.sequence().order[0];
     if (first !== undefined) session.setFocus(first, false);
     const def = layerDef(layerId);
     return {
@@ -133,12 +164,7 @@ export function registerCoreCommands(registry: CommandRegistry, session: Session
       const command = 'info.describe';
       const feature = session.focusFacts();
       if (!feature) return { kind: 'blocked', command, reason: 'no-focus' };
-      const def = layerDef(session.layerId);
-      const props = session.layer.features.get(feature.id)!.properties;
-      const specs = level === 'short' ? [] : def.describe[level];
-      const attributes: Fact[] = specs
-        .map((s) => ({ label: s.label, value: formatValue(props[s.field]) }))
-        .filter((f) => f.value !== '');
+      const attributes = describeFacts(session, feature.id, level);
       return { kind: 'described', command, feature, level, attributes };
     },
 
@@ -173,6 +199,49 @@ export function registerCoreCommands(registry: CommandRegistry, session: Session
         top: layer.salience.order.slice(0, 3).map((id) => layer.features.get(id)?.label ?? ''),
         basis: layer.salience.basis,
       };
+    },
+
+    'info.around': ({ layerId = session.layerId }) => {
+      const command = 'info.around';
+      const feature = session.focusFacts();
+      if (!feature) return { kind: 'blocked', command, reason: 'no-focus' };
+      if (!session.scenario.layers.has(layerId))
+        return { kind: 'blocked', command, reason: 'unknown-layer' };
+      // The nearest features were found in the build step (around.json).
+      const nearest = session.layer.around.features[String(feature.id)]?.[layerId] ?? [];
+      const def = layerDef(layerId);
+      return {
+        kind: 'around',
+        command,
+        feature,
+        layerId,
+        layerName: def.name,
+        noun: def.noun,
+        items: nearest.map((link) => ({
+          label: session.layerOf(layerId).features.get(link.id)?.label ?? '',
+          distanceM: link.distanceM,
+          bearingDeg: link.bearingDeg,
+        })),
+      };
+    },
+
+    'info.containedBy': ({ layerId }) => {
+      const command = 'info.containedBy';
+      const feature = session.focusFacts();
+      if (!feature) return { kind: 'blocked', command, reason: 'no-focus' };
+      if (layerId && !session.scenario.layers.has(layerId))
+        return { kind: 'blocked', command, reason: 'unknown-layer' };
+      const hits = session.layer.containment.features[String(feature.id)] ?? {};
+      const zones = Object.entries(hits)
+        .filter(([zoneLayer, hit]) => hit.ids.length > 0 && (!layerId || zoneLayer === layerId))
+        .map(([zoneLayer, hit]) => ({
+          layerId: zoneLayer,
+          noun: layerDef(zoneLayer).noun.one,
+          names: hit.ids
+            .map((id) => session.layerOf(zoneLayer).features.get(id)?.label ?? '')
+            .filter(Boolean),
+        }));
+      return { kind: 'containedBy', command, feature, zones };
     },
 
     'view.zoom': ({ dir }) =>

@@ -19,6 +19,7 @@ export function renderExample(root: HTMLElement, mode: Mode, params: URLSearchPa
     root,
     {
       title: 'Example page: ' + mode.label,
+      current: 'example',
       banner: h(
         'p',
         { class: 'example-banner' },

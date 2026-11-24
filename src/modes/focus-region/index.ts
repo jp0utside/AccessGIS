@@ -25,7 +25,10 @@ import {
   announceCore,
   commonKeyboardBindings,
   helpFromBindings,
+  menuBindings,
   renderCore,
+  scanBindings,
+  showFeature,
   startMode,
 } from '../base';
 import type { Mode, ModeContext } from '../types';
@@ -81,6 +84,8 @@ const SCAN_ACTIONS: ScanAction[] = [
   { label: 'Smaller', command: 'region.resize', args: { delta: -1 } },
   { label: 'List what is inside', command: 'region.open' },
   { label: 'Next result', command: 'focus.next', needsResults: true },
+  // Switch users have no key for the command menu, so it is the last action.
+  { label: 'Command menu', command: 'menu.open' },
 ];
 
 const key = (input: string, command: CommandId, keyLabel: string, does: string, args = {}) =>
@@ -112,6 +117,13 @@ const BINDINGS: Binding[] = [
     keyLabel: 'Switch 2 (Enter)',
     does: 'Do the action you just heard',
   },
+  // One switch: the scan steps through the actions; the switch does the one just heard.
+  ...scanBindings(
+    undefined,
+    { command: 'region.scan', does: 'Next action: move, resize, list or next result' },
+    { command: 'region.act', does: 'Do the action you just heard' },
+  ),
+  ...menuBindings(),
 ];
 
 export interface FocusRegionOptions {
@@ -232,6 +244,8 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
     'region.act': () => {
       const action = actions()[scanIndex];
       if (!action) return { kind: 'blocked', command: 'region.act', reason: 'no-candidate' };
+      // After the menu the scan starts from the first action again.
+      if (action.command === 'menu.open') scanIndex = -1;
       return ctx!.registry.call(action.command, action.args ?? {});
     },
   };
@@ -239,13 +253,15 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
   const render = (result: CommandResult): void => {
     const surface = ctx!.surface;
     switch (result.kind) {
-      case 'region':
-        surface.highlight(null);
-        surface.region(result.bbox);
-        break;
       case 'moved':
         // Stepping through results: mark the place but keep the view on the region.
         surface.highlight(result.to);
+        showFeature(ctx!, result.to, 'Result');
+        break;
+      case 'region':
+        ctx!.panel.show(null);
+        surface.highlight(null);
+        surface.region(result.bbox);
         break;
       case 'layerChanged':
         surface.clear();
@@ -286,6 +302,7 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
     embedded: {
       hint: 'Map with a movable search region. Press Enter to use the map. Escape leaves it.',
     },
+    menuAccess: 'the last action',
 
     announce(result, c) {
       const { verbosity } = c.settings.get();
@@ -343,7 +360,9 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
               size +
               (profile === 'keyboard'
                 ? ' Arrow keys move it. Enter lists the ' + noun.many + ' inside.'
-                : ' Switch 1 steps through the actions. Switch 2 does one.'),
+                : profile === 'switch2'
+                  ? ' Switch 1 steps through the actions. Switch 2 does one.'
+                  : ' The actions are read out in turn. Press the switch to do one.'),
       );
     },
 

@@ -8,9 +8,13 @@ import { loadScenario } from '../data/load';
 import type { ScenarioData } from '../data/types';
 import { createLazySurface, type LazySurface } from '../map/lazy-surface';
 import { NullSurface, type MapSurface } from '../map/surface';
+import { MenuController } from '../menu/menu';
+import { createMode } from '../modes';
 import { ModeManager } from '../modes/manager';
-import type { Mode, ModeContext } from '../modes/types';
+import { NULL_PANEL, type InfoPanel, type Mode, type ModeContext } from '../modes/types';
 import { Session } from '../session/session';
+import { setUpProfiles, type ProfileSession } from '../session/profile-menu';
+import { ProfileStore, profileUrl, type Profile } from '../session/profiles';
 import { SettingsStore, type Settings } from '../session/settings';
 
 export interface Lab {
@@ -19,6 +23,9 @@ export interface Lab {
   manager: ModeManager;
   announcer: Announcer;
   surface: MapSurface & Partial<Pick<LazySurface, 'state' | 'onState'>>;
+  profiles: ProfileSession;
+  /** The link to this stage setup, with the profile's name when one is in use. */
+  shareUrl(): string;
   destroy(): void;
 }
 
@@ -27,7 +34,15 @@ export interface LabOptions {
   host: HTMLElement;
   mapContainer: HTMLElement;
   embedded: boolean;
+  /** The details panel beside the map. */
+  panel?: InfoPanel;
   settings: Partial<Settings>;
+  /** The scenario and mode ids of this page, for profile links. */
+  modeId: string;
+  /** Open a profile that was saved in another mode (the stage does; an example page cannot). */
+  openProfile?(profile: Profile): void;
+  /** The profile named in the page address. */
+  profileName?: string | null;
   /** "off" skips the map (the query string "map=off"), for fast checks of the text side. */
   map?: 'on' | 'off';
   onLeave(mode: Mode): void;
@@ -37,6 +52,9 @@ export interface LabOptions {
 export interface LabProbe {
   log(): unknown[];
   inputCount(): number;
+  /** Every physical press, including those the input timing settings dropped. */
+  pressCount(): number;
+  ignored(): unknown[];
   announcements(): string[];
   focus(): { layerId: string; id: number; label: string } | null;
   mode(): string | null;
@@ -57,20 +75,47 @@ export async function createLab(options: LabOptions): Promise<Lab> {
   const announcer = getAnnouncer();
   const surface: Lab['surface'] =
     options.map === 'off' ? new NullSurface() : createLazySurface(options.mapContainer, scenario);
+  const settings = new SettingsStore(options.settings);
+  const menu = new MenuController({ session, settings, registry, embedded: options.embedded });
   const ctx: ModeContext = {
     session,
     registry,
     announcer,
     surface,
-    settings: new SettingsStore(options.settings),
+    menu,
+    panel: options.panel ?? NULL_PANEL,
+    settings,
     host: options.host,
     embedded: options.embedded,
   };
   const manager = new ModeManager(ctx, { onLeave: options.onLeave });
 
+  const shareUrl = (name: string | null): string =>
+    profileUrl(location.origin, options.modeId, scenario.id, settings.get(), name);
+  const profiles = setUpProfiles({
+    menu,
+    store: new ProfileStore(() => window.localStorage),
+    settings,
+    modeId: () => options.modeId,
+    modeLabel: (id) => createMode(id)?.label ?? id,
+    shareUrl,
+    copy: async (text) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    openMode: options.openProfile,
+    initialName: options.profileName,
+  });
+
   window.__lab = {
     log: () => registry.log.map((e) => ({ ...e })),
     inputCount: () => registry.inputCount(),
+    pressCount: () => registry.pressCount(),
+    ignored: () => registry.ignored.map((e) => ({ ...e })),
     announcements: () => announcer.history.map((a) => a.text),
     focus: () => {
       const f = session.focusFacts();
@@ -86,6 +131,8 @@ export async function createLab(options: LabOptions): Promise<Lab> {
     manager,
     announcer,
     surface,
+    profiles,
+    shareUrl: () => shareUrl(profiles.name),
     destroy() {
       manager.exit();
       removeCore();

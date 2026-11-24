@@ -3,6 +3,7 @@
 
 import { scenarioDef } from './catalog';
 import type {
+  AroundFile,
   BBox,
   ContainmentFile,
   ContextFile,
@@ -27,25 +28,28 @@ export const fetchJSON: ReadJSON = async (relativePath) => {
 };
 
 export async function loadLayer(id: string, read: ReadJSON = fetchJSON): Promise<LayerData> {
-  const [meta, index, neighbors, order, containment, context, salience] = (await Promise.all(
-    [
-      'meta.json',
-      'index.json',
-      'neighbors.json',
-      'order.json',
-      'containment.json',
-      'context.json',
-      'salience.json',
-    ].map((name) => read(id + '/' + name)),
-  )) as [
-    LayerMeta,
-    IndexFile,
-    NeighborsFile,
-    OrderFile,
-    ContainmentFile,
-    ContextFile,
-    SalienceFile,
-  ];
+  const [meta, index, neighbors, order, containment, context, salience, around] =
+    (await Promise.all(
+      [
+        'meta.json',
+        'index.json',
+        'neighbors.json',
+        'order.json',
+        'containment.json',
+        'context.json',
+        'salience.json',
+        'around.json',
+      ].map((name) => read(id + '/' + name)),
+    )) as [
+      LayerMeta,
+      IndexFile,
+      NeighborsFile,
+      OrderFile,
+      ContainmentFile,
+      ContextFile,
+      SalienceFile,
+      AroundFile,
+    ];
   return {
     meta,
     features: new Map(index.features.map((f) => [f.id, f])),
@@ -54,6 +58,7 @@ export async function loadLayer(id: string, read: ReadJSON = fetchJSON): Promise
     containment,
     context,
     salience,
+    around,
   };
 }
 

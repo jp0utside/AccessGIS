@@ -7,6 +7,7 @@ import {
   type CommandHandler,
   type CommandId,
   type CommandResult,
+  type IgnoredPress,
   type InputSource,
   type LogEntry,
 } from './types';
@@ -23,6 +24,7 @@ export class CommandRegistry {
   private readonly handlers = new Map<CommandId, CommandHandler>();
   private readonly listeners = new Set<ResultListener>();
   private readonly entries: LogEntry[] = [];
+  private readonly dropped: IgnoredPress[] = [];
   private seq = 0;
 
   constructor(private readonly now: () => number = () => Date.now()) {}
@@ -78,13 +80,34 @@ export class CommandRegistry {
     return this.entries;
   }
 
-  /** Number of commands that came from a physical input since the log was last cleared. */
+  /**
+   * Number of commands that came from a physical input since the log was last cleared.
+   * Auto-scan ticks are logged but are not inputs.
+   */
   inputCount(): number {
-    return this.entries.filter((e) => e.source !== null).length;
+    return this.entries.filter((e) => e.source !== null && !e.source.auto).length;
+  }
+
+  /**
+   * Record a physical press that ran no command because the input timing settings dropped it
+   * (debounce, or shorter than the hold duration). It keeps the count of presses honest.
+   */
+  noteIgnored(source: InputSource, reason: IgnoredPress['reason']): void {
+    this.dropped.push({ t: this.now(), source, reason });
+  }
+
+  get ignored(): readonly IgnoredPress[] {
+    return this.dropped;
+  }
+
+  /** Every physical press: those that ran a command and those that were dropped. */
+  pressCount(): number {
+    return this.inputCount() + this.dropped.length;
   }
 
   clearLog(): void {
     this.entries.length = 0;
+    this.dropped.length = 0;
   }
 
   listenerCount(): number {

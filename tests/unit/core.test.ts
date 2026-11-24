@@ -1,8 +1,15 @@
 // Core systems: command registry, core commands, announcer, input profiles, phrasing.
 
 import { afterEach, describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { Announcer } from '../../src/a11y/announcer';
-import { NOT_YET_AVAILABLE, registerCoreCommands } from '../../src/commands/core';
+import { FOCUS_FALLBACK, contrast } from '../../src/a11y/focus-style';
+import {
+  NOT_YET_AVAILABLE,
+  REGISTERED_BY_MODE,
+  registerCoreCommands,
+} from '../../src/commands/core';
 import { CommandRegistry } from '../../src/commands/registry';
 import { CORE_COMMANDS } from '../../src/commands/types';
 import {
@@ -15,7 +22,13 @@ import {
 import { findBinding, inputToken, type Binding } from '../../src/input/profiles';
 import { MODE_IDS, createMode } from '../../src/modes';
 import { Session } from '../../src/session/session';
-import { settingsFromQuery } from '../../src/session/settings';
+import {
+  DEFAULT_SETTINGS,
+  SettingsStore,
+  settingsFromQuery,
+  settingsToQuery,
+  type Settings,
+} from '../../src/session/settings';
 import { loadStarter } from './helpers';
 
 const key = (k: string, extra: Partial<KeyboardEventInit> = {}) => ({
@@ -65,7 +78,10 @@ describe('command registry', () => {
   it('has a handler for every core command that is built', async () => {
     const { registry } = await setup();
     for (const id of CORE_COMMANDS) {
-      expect(registry.has(id)).toBe(!NOT_YET_AVAILABLE.includes(id));
+      // Some core commands need a running mode (the scan timer) and are registered with it.
+      expect(registry.has(id)).toBe(
+        !NOT_YET_AVAILABLE.includes(id) && !REGISTERED_BY_MODE.includes(id),
+      );
     }
   });
 
@@ -95,9 +111,10 @@ describe('command registry', () => {
 });
 
 describe('core commands', () => {
-  it('focus.next and focus.prev follow the Hilbert order and wrap', async () => {
+  it('focus.next and focus.prev follow the layer order and wrap', async () => {
     const { registry, session } = await setup();
-    const order = session.layer.order.order;
+    const order = session.sequence().order;
+    expect(order).toEqual(session.layer.order.sequences.reading.order);
     const first = registry.run('focus.next');
     expect(first).toMatchObject({ kind: 'moved', via: 'order', from: null });
     expect(session.focusId).toBe(order[0]);
@@ -187,7 +204,7 @@ describe('core commands', () => {
     const result = registry.run('layer.next');
     expect(result).toMatchObject({ kind: 'layerChanged', layerId: 'caltrain-stations', count: 33 });
     expect(session.scope).toBeNull();
-    expect(session.focusId).toBe(session.layer.order.order[0]);
+    expect(session.focusId).toBe(session.sequence().order[0]);
     expect(registry.run('layer.select', { layerId: 'nope' })).toMatchObject({ kind: 'blocked' });
   });
 
@@ -302,14 +319,14 @@ describe('input profiles', () => {
     expect(findBinding(bindings, 'switch2', 'switch1', 'anything')!.command).toBe('cell.next');
   });
 
-  it('every mode binds only commands it exposes, for both profiles', () => {
+  it('every mode binds only commands it exposes, for every profile', () => {
     for (const id of MODE_IDS) {
       const mode = createMode(id)!;
       expect(mode.id).toBe(id);
       for (const b of mode.bindings)
         expect(mode.commands, id + ' ' + b.command).toContain(b.command);
       expect(mode.commands).toContain('mode.exit');
-      for (const profile of ['keyboard', 'switch2'] as const) {
+      for (const profile of ['keyboard', 'switch2', 'switch1'] as const) {
         expect(mode.bindings.some((b) => b.profile === profile)).toBe(true);
         expect(mode.help(profile)).toContain('Escape');
       }
@@ -318,6 +335,11 @@ describe('input profiles', () => {
         mode.bindings.filter((b) => b.profile === 'switch2').map((b) => b.input),
       );
       expect([...switchInputs].sort()).toEqual(['switch1', 'switch2']);
+      // One-switch users have the switch and the scan timer.
+      const oneSwitch = new Set(
+        mode.bindings.filter((b) => b.profile === 'switch1').map((b) => b.input),
+      );
+      expect([...oneSwitch].sort()).toEqual(['scan', 'switch1']);
       expect(mode.embedded?.hint).toBeTruthy();
     }
   });
@@ -331,6 +353,59 @@ describe('input profiles', () => {
       screenOff: true,
     });
     expect(settingsFromQuery(new URLSearchParams('input=voice'))).toEqual({});
+  });
+
+  it('every setting goes to the URL and back; defaults stay out of it', () => {
+    const custom: Settings = {
+      profile: 'switch1',
+      verbosity: 'full',
+      screenOff: true,
+      order: 'snake',
+      motion: false,
+      jumpShare: 0.3,
+      scanMs: 900,
+      cursor: 'large',
+      pinned: ['where', 'describe'],
+      debounceMs: 250,
+      holdMs: 120,
+      longHoldMs: 1000,
+      longHoldCommand: 'mode.exit',
+      multiCount: 3,
+      multiWindowMs: 1200,
+      multiCommand: 'info.describe',
+    };
+    const query = settingsToQuery(custom);
+    expect(new SettingsStore(settingsFromQuery(query)).get()).toEqual(custom);
+    expect(settingsToQuery(DEFAULT_SETTINGS).toString()).toBe('input=keyboard&verbosity=standard');
+    // Other parameters are kept, and a setting back at its default is taken out.
+    const kept = settingsToQuery(
+      DEFAULT_SETTINGS,
+      new URLSearchParams('scenario=starter&order=snake&map=off'),
+    );
+    expect(kept.toString()).toBe('scenario=starter&map=off&input=keyboard&verbosity=standard');
+  });
+
+  it('settings are checked: out-of-range numbers are clamped, unknown choices dropped', () => {
+    const store = new SettingsStore(
+      settingsFromQuery(
+        new URLSearchParams('scan=5&jump=7&presses=1&order=spiral&longholddo=rm&debounce=abc'),
+      ),
+    );
+    expect(store.get()).toMatchObject({
+      scanMs: 400,
+      jumpShare: 1,
+      multiCount: 0,
+      order: 'reading',
+      longHoldCommand: 'menu.open',
+      debounceMs: 0,
+    });
+    // Input timing is all off by default.
+    expect(DEFAULT_SETTINGS).toMatchObject({
+      debounceMs: 0,
+      holdMs: 0,
+      longHoldMs: 0,
+      multiCount: 0,
+    });
   });
 });
 
@@ -369,5 +444,51 @@ describe('phrasing', () => {
         direction: 'N',
       }),
     ).toBe('Nothing to the north.');
+  });
+});
+
+describe('focus standard colors', () => {
+  const { focus, text, ink, paper } = FOCUS_FALLBACK;
+  // Grounds a focus indicator can sit on: page, tint, the plain map, a light gray basemap
+  // (land and water), dark imagery and black (screen off).
+  const grounds = ['#ffffff', '#eaf1ff', '#f4f4f2', '#d6dadc', '#2b3a2e', '#000000'];
+
+  it('the style sheet and the fallback agree on the tokens', () => {
+    const css = readFileSync(path.resolve(process.cwd(), 'src/styles.css'), 'utf8');
+    expect(css).toContain('--focus: ' + focus);
+    expect(css).toContain('--focus-text: ' + text);
+    expect(css).toContain('--ink: ' + ink);
+    expect(css).toContain('--map-ring: ' + FOCUS_FALLBACK.ringPx);
+    expect(css).toContain('--map-halo: ' + FOCUS_FALLBACK.haloPx);
+    expect(css).toContain('--map-band: ' + FOCUS_FALLBACK.bandPx);
+    expect(css).toContain('--map-outline: ' + FOCUS_FALLBACK.outlinePx);
+    // Yellow is the focus color and nothing else: it appears only through the token.
+    expect(css.match(/#ffdd00/gi)).toHaveLength(1);
+  });
+
+  it('yellow and near-black together reach 3:1 on every ground, light or dark', () => {
+    expect(contrast('#000000', '#ffffff')).toBeCloseTo(21, 0);
+    // The two parts of the indicator against each other.
+    expect(contrast(focus, text)).toBeGreaterThan(10);
+    for (const ground of grounds) {
+      const best = Math.max(contrast(focus, ground), contrast(text, ground));
+      expect(best, 'on ' + ground).toBeGreaterThanOrEqual(3);
+    }
+    // On the lab's own light grounds the near-black part alone carries it, at 3 px or more.
+    for (const ground of ['#ffffff', '#eaf1ff', '#f4f4f2', '#d6dadc']) {
+      expect(contrast(text, ground)).toBeGreaterThanOrEqual(3);
+    }
+    expect(FOCUS_FALLBACK.ringPx).toBeGreaterThanOrEqual(3);
+    expect(FOCUS_FALLBACK.outlinePx).toBeGreaterThanOrEqual(3);
+  });
+
+  it('ink lines and quiet text meet their contrast levels on paper and tint', () => {
+    for (const ground of [paper, '#eaf1ff']) {
+      expect(contrast(ink, ground)).toBeGreaterThanOrEqual(7);
+      expect(contrast('#44506a', ground)).toBeGreaterThanOrEqual(4.5);
+    }
+    // Map layers are drawn in ink on the plain background and the light gray basemap.
+    expect(contrast(ink, '#f4f4f2')).toBeGreaterThanOrEqual(3);
+    expect(contrast(ink, '#d6dadc')).toBeGreaterThanOrEqual(3);
   });
 });
