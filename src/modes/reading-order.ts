@@ -21,6 +21,7 @@ import {
   commonKeyboardBindings,
   helpFromBindings,
   renderCore,
+  scanBindings,
   startMode,
 } from './base';
 import type { Mode, ModeContext } from './types';
@@ -81,6 +82,18 @@ const BINDINGS: Binding[] = [
     keyLabel: 'Switch 2 (Enter)',
     does: 'Back to the cells',
   },
+  // One switch: the scan steps through the cells; the switch goes in. Inside, the scan steps
+  // through the places, on into the next cells, and the switch comes back out.
+  ...scanBindings(
+    'cells',
+    { command: 'cell.next', does: 'Next cell' },
+    { command: 'cell.enter', does: 'Go into the cell' },
+  ),
+  ...scanBindings(
+    'features',
+    { command: 'focus.next', does: 'Next place' },
+    { command: 'cell.exit', does: 'Back to the cells' },
+  ),
 ];
 
 export function createReadingOrderMode(): Mode {
@@ -169,7 +182,8 @@ export function createReadingOrderMode(): Mode {
   /** Outline a cell and bring it into view, following the focus from where the view was. */
   const showCell = (cell: CellFacts, target: LonLat = cell.center): void => {
     const surface = ctx!.surface;
-    surface.outline(cell.bbox);
+    // While moving between cells the cell is the cursor. Inside it, a place is.
+    surface.outline(cell.bbox, level === 'cells');
     // The view holds the cell and the ring of cells around it.
     surface.fit([cell.viewBbox], shownAt ? { from: shownAt, to: target } : undefined);
     shownAt = target;

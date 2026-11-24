@@ -50,6 +50,13 @@ test.describe('accessibility scans (axe-core, WCAG 2.1 A and AA)', () => {
       await expectNoViolations(page);
     });
 
+    test(mode + ': test stage with one switch and its scan controls', async ({ page }) => {
+      await mockCountyService(page);
+      await openStage(page, mode, { input: 'switch1', query: { scan: '6000' } });
+      await expect(page.getByTestId('scan-pause')).toBeVisible();
+      await expectNoViolations(page);
+    });
+
     test(mode + ': example page, before and after entering the map', async ({ page }) => {
       await mockCountyService(page);
       await page.goto('/example-page?mode=' + mode);
@@ -72,7 +79,8 @@ test.describe('routes', () => {
     }
     await page.getByRole('heading', { level: 3, name: 'Reading order' }).getByRole('link').click();
     await expect(page).toHaveURL(/\/modes\/reading-order\?scenario=starter$/);
-    await expect(page.getByRole('table')).toHaveCount(2);
+    // One table of keys for each input profile.
+    await expect(page.getByRole('table')).toHaveCount(3);
     await page.getByTestId('open-stage').click();
     await expect(page).toHaveURL(/\/modes\/reading-order\/stage\?/);
     await expect(page.getByTestId('stage')).toHaveAttribute('data-ready', 'true');
@@ -171,6 +179,39 @@ test.describe('test stage', () => {
     expect((await probe.lastResult(page))?.kind).toBe('cell');
     await page.reload();
     await expect(page.getByLabel('Simulate my input')).toHaveValue('switch2');
+  });
+
+  test('one switch: scan speed and pause controls appear, work and are kept in the URL', async ({
+    page,
+  }) => {
+    await openStage(page, 'reading-order');
+    const speed = page.getByLabel('Seconds on each item');
+    const pause = page.getByTestId('scan-pause');
+    await expect(speed).toBeHidden();
+    await page.getByLabel('Simulate my input').selectOption('switch1');
+    await expect(speed).toBeVisible();
+    await expect(page).toHaveURL(/input=switch1/);
+    // Pause first, so nothing moves while the controls are used.
+    await pause.click();
+    await expect(pause).toHaveAttribute('aria-pressed', 'true');
+    await expect(pause).toHaveText('Resume scanning');
+    expect(await probe.lastSaid(page)).toBe('Scanning paused. Press the switch to start it again.');
+    await speed.fill('0.5');
+    await expect(page).toHaveURL(/scan=500/);
+    expect(await probe.lastSaid(page)).toBe('0.5 seconds on each item.');
+    // Paused: nothing is offered however long we wait.
+    const steps = (await probe.log(page)).length;
+    await page.getByTestId('map-host').focus();
+    await page.waitForTimeout(1300);
+    expect((await probe.log(page)).length).toBe(steps);
+    // The switch starts the scan again, and the scan then steps by itself at the new speed.
+    await page.keyboard.press('Space');
+    await expect(pause).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(async () => (await probe.lastResult(page))?.kind).toBe('cell');
+    expect(await probe.inputCount(page)).toBe(2);
+    await page.reload();
+    await expect(page.getByLabel('Simulate my input')).toHaveValue('switch1');
+    await expect(page.getByLabel('Seconds on each item')).toHaveValue('0.5');
   });
 
   test('verbosity control changes what is announced', async ({ page }) => {

@@ -60,7 +60,7 @@ export function createLazySurface(container: HTMLElement, scenario: ScenarioData
     setFocusLayer: (id) => forward((s) => s.setFocusLayer(id)),
     highlight: (t) => forward((s) => s.highlight(t)),
     candidate: (t) => forward((s) => s.candidate(t)),
-    outline: (b) => forward((s) => s.outline(b)),
+    outline: (b, c) => forward((s) => s.outline(b, c)),
     region: (b) => forward((s) => s.region(b)),
     arrows: (a) => forward((s) => s.arrows(a)),
     fit: (b, t) => forward((s) => s.fit(b, t)),

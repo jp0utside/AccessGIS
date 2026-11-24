@@ -6,7 +6,7 @@ import { expect, type Page, type TestInfo } from '@playwright/test';
 import type { IndexFile, NeighborsFile, OrderFile } from '../../src/data/types';
 
 export const MODES = ['focus-region', 'reading-order', 'arrow-picker'] as const;
-export const PROFILES = ['keyboard', 'switch2'] as const;
+export const PROFILES = ['keyboard', 'switch2', 'switch1'] as const;
 export type ModeId = (typeof MODES)[number];
 export type ProfileId = (typeof PROFILES)[number];
 
@@ -76,6 +76,25 @@ export class Presser {
     await this.page.keyboard.press(key);
   }
 }
+
+/**
+ * One switch: wait until the scan says what is wanted, then press the switch at once, before
+ * the scan moves on.
+ */
+export async function pressWhenSaid(page: Page, keys: Presser, wanted: RegExp): Promise<void> {
+  await page.waitForFunction(
+    (source) => {
+      const all = window.__lab!.announcements();
+      return new RegExp(source).test(all[all.length - 1] ?? '');
+    },
+    wanted.source,
+    { polling: 40, timeout: 30_000 },
+  );
+  await keys.press('Space');
+}
+
+export const exactly = (text: string): RegExp =>
+  new RegExp('^' + text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$');
 
 /** Record how many inputs a task took, in the test report and on the console. */
 export async function reportInputs(

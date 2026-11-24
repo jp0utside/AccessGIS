@@ -2,6 +2,7 @@
 // Nothing else is on the page, the map has focus from the start, and Escape always leaves.
 
 import type { InputProfileId } from '../commands/types';
+import { secondsText } from '../describe/phrases';
 import { PROFILES } from '../input/profiles';
 import type { Mode } from '../modes/types';
 import { attribution } from '../pages/attribution';
@@ -9,6 +10,7 @@ import { scenarioDef } from '../data/catalog';
 import { h, modeSelector, modeUrl, stageUrl } from '../pages/dom';
 import { SITE_NAME, modeChoices } from '../pages/layout';
 import {
+  LIMITS,
   VERBOSITIES,
   settingsFromQuery,
   settingsToQuery,
@@ -46,6 +48,28 @@ export async function renderStage(
     VERBOSITIES.map((v) => h('option', { value: v.id }, v.label)),
   );
   const screenOff = h('input', { type: 'checkbox', id: 'stage-screen-off' });
+  // Scan speed and pause: shown for the one-switch profile, the only one with timed behavior.
+  const scanSpeed = h('input', {
+    type: 'range',
+    id: 'stage-scan',
+    min: LIMITS.scanMs.min / 1000,
+    max: LIMITS.scanMs.max / 1000,
+    step: 0.1,
+  });
+  const scanValue = h('output', { for: 'stage-scan', class: 'scan-value' });
+  const scanPause = h(
+    'button',
+    { type: 'button', class: 'button small', 'aria-pressed': 'false', 'data-testid': 'scan-pause' },
+    'Pause scanning',
+  );
+  const scanGroup = h(
+    'span',
+    { class: 'scan-controls', hidden: true },
+    h('label', { for: 'stage-scan' }, 'Seconds on each item'),
+    scanSpeed,
+    scanValue,
+    scanPause,
+  );
   const mapView = h('div', { class: 'map-view' });
   const host = h(
     'div',
@@ -92,6 +116,7 @@ export async function renderStage(
       h('label', { for: 'stage-verbosity' }, 'Verbosity'),
       verbositySelect,
       h('label', { class: 'check' }, screenOff, ' Screen off'),
+      scanGroup,
     ),
     h(
       'div',
@@ -165,6 +190,9 @@ export async function renderStage(
     inputSelect.value = settings.profile;
     verbositySelect.value = settings.verbosity;
     screenOff.checked = settings.screenOff;
+    scanGroup.hidden = settings.profile !== 'switch1';
+    scanSpeed.value = String(settings.scanMs / 1000);
+    scanValue.textContent = secondsText(settings.scanMs);
     stage.classList.toggle('screen-off', settings.screenOff);
     document.documentElement.dataset.cursor = settings.cursor;
     const next = settingsToQuery(settings, new URLSearchParams(location.search));
@@ -188,6 +216,20 @@ export async function renderStage(
   screenOff.addEventListener('change', () => {
     ctx.settings.set({ screenOff: screenOff.checked });
     announcer.announce(screenOff.checked ? 'Screen off. The map is hidden.' : 'Screen on.');
+  });
+
+  scanSpeed.addEventListener('change', () => {
+    ctx.settings.set({ scanMs: Number(scanSpeed.value) * 1000 });
+    announcer.announce(secondsText(ctx.settings.get().scanMs) + ' on each item.');
+  });
+  scanPause.addEventListener('click', () => {
+    ctx.registry.run('scan.toggle', {}, { profile: ctx.settings.get().profile, input: 'pointer' });
+  });
+  ctx.registry.onResult((entry) => {
+    if (entry.result.kind !== 'scan' || entry.result.action === 'speed') return;
+    const paused = entry.result.action === 'paused';
+    scanPause.setAttribute('aria-pressed', String(paused));
+    scanPause.textContent = paused ? 'Resume scanning' : 'Pause scanning';
   });
 
   manager.enter(mode);

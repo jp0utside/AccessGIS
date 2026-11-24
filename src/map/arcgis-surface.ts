@@ -386,7 +386,7 @@ export class ArcgisSurface implements MapSurface {
   }
 
   /** A grid cell or the search region: an ink box on a paper line, not a focus mark. */
-  private boxGraphics(bbox: BBox): Graphic[] {
+  private boxGraphics(bbox: BBox, cursor = false): Graphic[] {
     const [w, s, e, n] = bbox;
     const geometry = {
       type: 'polygon',
@@ -410,6 +410,11 @@ export class ArcgisSurface implements MapSurface {
           outline: { color: c, width: width + 'px', style: 'solid' },
         },
       } as never);
+    if (cursor) {
+      // S5: a wide yellow band under a near-black outline.
+      const st = (this.style = readFocusStyle());
+      return [stroke(st.bandPx, st.focus), stroke(st.outlinePx, st.text)];
+    }
     return [stroke(6, this.style.paper), stroke(2.5, this.style.ink)];
   }
 
@@ -448,8 +453,12 @@ export class ArcgisSurface implements MapSurface {
     this.redrawMarks();
   }
 
-  outline(bbox: BBox | null): void {
-    this.run(() => this.setSlot('outline', bbox ? this.boxGraphics(bbox) : []));
+  outline(bbox: BBox | null, cursor = false): void {
+    this.run(() => {
+      this.setSlot('outline', bbox ? this.boxGraphics(bbox, cursor) : []);
+      if (bbox) this.container.dataset.outline = cursor ? 'cursor' : 'plain';
+      else delete this.container.dataset.outline;
+    });
   }
 
   region(bbox: BBox | null): void {
@@ -618,6 +627,7 @@ export class ArcgisSurface implements MapSurface {
     this.run((view) => {
       for (const slot of ['outline', 'region', 'arrows'] as const) this.setSlot(slot, []);
       delete this.container.dataset.arrows;
+      delete this.container.dataset.outline;
       const sdk = view as MapView & { focusRegionVisible?: boolean };
       if (this.sdkRegion) sdk.focusRegionVisible = false;
     });

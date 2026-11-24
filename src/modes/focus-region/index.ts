@@ -26,6 +26,7 @@ import {
   commonKeyboardBindings,
   helpFromBindings,
   renderCore,
+  scanBindings,
   startMode,
 } from '../base';
 import type { Mode, ModeContext } from '../types';
@@ -112,6 +113,12 @@ const BINDINGS: Binding[] = [
     keyLabel: 'Switch 2 (Enter)',
     does: 'Do the action you just heard',
   },
+  // One switch: the scan steps through the actions; the switch does the one just heard.
+  ...scanBindings(
+    undefined,
+    { command: 'region.scan', does: 'Next action: move, resize, list or next result' },
+    { command: 'region.act', does: 'Do the action you just heard' },
+  ),
 ];
 
 export interface FocusRegionOptions {
@@ -343,7 +350,9 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
               size +
               (profile === 'keyboard'
                 ? ' Arrow keys move it. Enter lists the ' + noun.many + ' inside.'
-                : ' Switch 1 steps through the actions. Switch 2 does one.'),
+                : profile === 'switch2'
+                  ? ' Switch 1 steps through the actions. Switch 2 does one.'
+                  : ' The actions are read out in turn. Press the switch to do one.'),
       );
     },
 

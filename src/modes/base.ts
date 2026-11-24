@@ -2,17 +2,25 @@
 // map, and undoing all of it. Each mode calls startMode() in enter() and the returned stop
 // function in exit().
 
-import type { CommandHandler, CommandId, CommandResult, InputProfileId } from '../commands/types';
+import type {
+  CommandArgs,
+  CommandHandler,
+  CommandId,
+  CommandResult,
+  InputProfileId,
+} from '../commands/types';
 import {
   blockedText,
   describedText,
   layerChangedText,
   movedText,
   overviewText,
+  scanText,
   viewText,
   whereText,
 } from '../describe/phrases';
-import { EXIT_INPUT, findBinding, inputToken, type Binding } from '../input/profiles';
+import { EXIT_INPUT, SCAN_INPUT, findBinding, inputToken, type Binding } from '../input/profiles';
+import { Scanner } from '../input/scanner';
 import type { Settings } from '../session/settings';
 import type { Mode, ModeContext } from './types';
 
@@ -49,6 +57,8 @@ export function commonKeyboardBindings(options: { zoomKeys: boolean }): Binding[
 export const COMMON_COMMANDS: CommandId[] = [
   'mode.help',
   'mode.exit',
+  'scan.toggle',
+  'scan.speed',
   'info.whereAmI',
   'info.describe',
   'info.overview',
@@ -72,6 +82,7 @@ export function helpFromBindings(
     seen.add(text);
     parts.push(text);
   }
+  if (profile === 'switch1') parts.push('While scanning is paused, the switch starts it again.');
   parts.push('Escape: leave the map.');
   return parts.join(' ');
 }
@@ -96,9 +107,23 @@ export function announceCore(result: CommandResult, ctx: ModeContext, mode: Mode
       return viewText(result);
     case 'help':
       return mode.help(profile);
+    case 'scan':
+      return scanText(result);
     default:
       return null;
   }
+}
+
+/** The two bindings of a one-switch mode: what the scan timer does and what the switch does. */
+export function scanBindings(
+  when: string | undefined,
+  step: { command: CommandId; does: string; args?: CommandArgs },
+  select: { command: CommandId; does: string; args?: CommandArgs },
+): Binding[] {
+  return [
+    { profile: 'switch1', input: SCAN_INPUT, when, keyLabel: 'Auto-scan', ...step },
+    { profile: 'switch1', input: 'switch1', when, keyLabel: 'Switch (Space or Enter)', ...select },
+  ];
 }
 
 /** Map feedback for the results of core commands. */
@@ -181,6 +206,58 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
     undo.push(registry.register(id as CommandId, handler!));
   }
 
+  // One-switch auto-scan: a timer runs the command bound to the "scan" input, and the one
+  // switch runs the command bound to "switch1".
+  const scanner = new Scanner({
+    intervalMs: () => settings.get().scanMs,
+    tick: () => {
+      const binding = findBinding(mode.bindings, 'switch1', SCAN_INPUT, mode.context?.());
+      if (!binding) return;
+      registry.run(binding.command, binding.args ?? {}, {
+        profile: 'switch1',
+        input: SCAN_INPUT,
+        auto: true,
+      });
+    },
+  });
+  const syncScanner = (s: Settings, previous?: Settings): void => {
+    if (s.profile !== 'switch1') scanner.stop();
+    else if (previous?.profile !== 'switch1') scanner.start();
+  };
+  syncScanner(settings.get());
+  undo.push(settings.subscribe(syncScanner));
+  undo.push(() => scanner.stop());
+  undo.push(
+    registry.register('scan.toggle', () => {
+      const command = 'scan.toggle';
+      const { profile, scanMs } = settings.get();
+      if (profile !== 'switch1') return { kind: 'blocked', command, reason: 'not-scanning' };
+      if (scanner.paused) scanner.resume();
+      else scanner.pause();
+      return { kind: 'scan', command, action: scanner.paused ? 'paused' : 'resumed', scanMs };
+    }),
+    registry.register('scan.speed', ({ delta }) => {
+      const command = 'scan.speed';
+      if (!delta) return { kind: 'blocked', command, reason: 'bad-arguments' };
+      // A positive delta is faster: less time on each item.
+      const next = settings.get().scanMs * (delta > 0 ? 0.8 : 1.25);
+      settings.set({ scanMs: Math.round(next / 50) * 50 });
+      return { kind: 'scan', command, action: 'speed', scanMs: settings.get().scanMs };
+    }),
+  );
+  // The scan only runs while the map has focus, so it never acts behind the person's back.
+  const onFocusOut = (event: FocusEvent): void => {
+    const next = event.relatedTarget as Node | null;
+    if (!next || !host.contains(next)) scanner.suspend(true);
+  };
+  const onFocusIn = (): void => scanner.suspend(false);
+  host.addEventListener('focusout', onFocusOut);
+  host.addEventListener('focusin', onFocusIn);
+  undo.push(() => {
+    host.removeEventListener('focusout', onFocusOut);
+    host.removeEventListener('focusin', onFocusIn);
+  });
+
   const onKeyDown = (event: KeyboardEvent): void => {
     const profile = settings.get().profile;
     const token = inputToken(event, profile);
@@ -190,10 +267,18 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
       registry.run('mode.exit', {}, { profile, input: token });
       return;
     }
+    if (profile === 'switch1' && scanner.paused) {
+      // While the scan is paused the one switch starts it again, and does nothing else.
+      event.preventDefault();
+      registry.run('scan.toggle', {}, { profile, input: token });
+      return;
+    }
     const binding = findBinding(mode.bindings, profile, token, mode.context?.());
     if (!binding) return;
     event.preventDefault();
     registry.run(binding.command, binding.args ?? {}, { profile, input: token });
+    // After a press the next item gets its full time.
+    if (profile === 'switch1') scanner.restart();
   };
   host.addEventListener('keydown', onKeyDown);
   undo.push(() => host.removeEventListener('keydown', onKeyDown));

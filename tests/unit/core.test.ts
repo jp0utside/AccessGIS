@@ -2,7 +2,11 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { Announcer } from '../../src/a11y/announcer';
-import { NOT_YET_AVAILABLE, registerCoreCommands } from '../../src/commands/core';
+import {
+  NOT_YET_AVAILABLE,
+  REGISTERED_BY_MODE,
+  registerCoreCommands,
+} from '../../src/commands/core';
 import { CommandRegistry } from '../../src/commands/registry';
 import { CORE_COMMANDS } from '../../src/commands/types';
 import {
@@ -65,7 +69,10 @@ describe('command registry', () => {
   it('has a handler for every core command that is built', async () => {
     const { registry } = await setup();
     for (const id of CORE_COMMANDS) {
-      expect(registry.has(id)).toBe(!NOT_YET_AVAILABLE.includes(id));
+      // Some core commands need a running mode (the scan timer) and are registered with it.
+      expect(registry.has(id)).toBe(
+        !NOT_YET_AVAILABLE.includes(id) && !REGISTERED_BY_MODE.includes(id),
+      );
     }
   });
 
@@ -303,14 +310,14 @@ describe('input profiles', () => {
     expect(findBinding(bindings, 'switch2', 'switch1', 'anything')!.command).toBe('cell.next');
   });
 
-  it('every mode binds only commands it exposes, for both profiles', () => {
+  it('every mode binds only commands it exposes, for every profile', () => {
     for (const id of MODE_IDS) {
       const mode = createMode(id)!;
       expect(mode.id).toBe(id);
       for (const b of mode.bindings)
         expect(mode.commands, id + ' ' + b.command).toContain(b.command);
       expect(mode.commands).toContain('mode.exit');
-      for (const profile of ['keyboard', 'switch2'] as const) {
+      for (const profile of ['keyboard', 'switch2', 'switch1'] as const) {
         expect(mode.bindings.some((b) => b.profile === profile)).toBe(true);
         expect(mode.help(profile)).toContain('Escape');
       }
@@ -319,6 +326,11 @@ describe('input profiles', () => {
         mode.bindings.filter((b) => b.profile === 'switch2').map((b) => b.input),
       );
       expect([...switchInputs].sort()).toEqual(['switch1', 'switch2']);
+      // One-switch users have the switch and the scan timer.
+      const oneSwitch = new Set(
+        mode.bindings.filter((b) => b.profile === 'switch1').map((b) => b.input),
+      );
+      expect([...oneSwitch].sort()).toEqual(['scan', 'switch1']);
       expect(mode.embedded?.hint).toBeTruthy();
     }
   });

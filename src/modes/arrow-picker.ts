@@ -28,6 +28,7 @@ import {
   commonKeyboardBindings,
   helpFromBindings,
   renderCore,
+  scanBindings,
   startMode,
 } from './base';
 import type { Mode, ModeContext } from './types';
@@ -65,6 +66,12 @@ const BINDINGS: Binding[] = [
     keyLabel: 'Switch 2 (Enter)',
     does: 'Go to the place the arrow points to',
   },
+  // One switch: the scan scrolls the arrows; the switch goes.
+  ...scanBindings(
+    undefined,
+    { command: 'arrow.next', does: 'Next arrow, clockwise' },
+    { command: 'arrow.go', does: 'Go to the place the arrow points to' },
+  ),
 ];
 
 export function createArrowPickerMode(): Mode {

@@ -42,9 +42,10 @@ export const NOT_YET_AVAILABLE: CommandId[] = [
   'menu.prev',
   'menu.select',
   'menu.pin',
-  'scan.toggle',
-  'scan.speed',
 ];
+
+/** Core commands whose handlers belong to a running mode, not to the session. */
+export const REGISTERED_BY_MODE: CommandId[] = ['scan.toggle', 'scan.speed'];
 
 export function registerCoreCommands(registry: CommandRegistry, session: Session): () => void {
   const step = (command: 'focus.next' | 'focus.prev'): CommandResult => {

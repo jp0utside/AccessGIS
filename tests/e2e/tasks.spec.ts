@@ -5,6 +5,8 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   Presser,
   arrowRoute,
+  exactly,
+  pressWhenSaid,
   SWITCH,
   TARGET,
   mockCountyService,
@@ -51,6 +53,25 @@ for (const order of ['reading', 'snake', 'hilbert'] as const) {
       expect(new Set(log.map((e) => e.source?.input))).toEqual(new Set(['switch1', 'switch2']));
       await reportInputs(page, info, 'reading-order (' + order + '), two switches', keys);
     });
+
+    test('one switch', async ({ page }, info) => {
+      await openStage(page, 'reading-order', {
+        input: 'switch1',
+        query: { order, scan: '1000' },
+      });
+      const keys = new Presser(page);
+      // The scan reads the cells out. One press goes into the cell that names Belmont, and
+      // the scan then reads its places: no more presses are needed to reach the library.
+      await pressWhenSaid(page, keys, /Cell \d+ of 10: .*Belmont/);
+      await page.waitForFunction((label) => window.__lab!.focus()?.label === label, TARGET, {
+        polling: 40,
+        timeout: 30_000,
+      });
+      await expectAtTarget(page);
+      const log = await probe.log(page);
+      expect(log.some((e) => e.source?.input === 'scan')).toBe(true);
+      await reportInputs(page, info, 'reading-order (' + order + '), one switch', keys);
+    });
   });
 }
 
@@ -84,6 +105,28 @@ test.describe('arrow-picker: reach Belmont Library', () => {
     const keys = new Presser(page);
     await follow(page, keys, SWITCH.move, SWITCH.select);
     await reportInputs(page, info, 'arrow-picker, two switches', keys);
+  });
+
+  test('one switch', async ({ page }, info) => {
+    test.slow();
+    await openStage(page, 'arrow-picker', {
+      input: 'switch1',
+      verbosity: 'brief',
+      query: { scan: '500' },
+    });
+    const keys = new Presser(page);
+    // The scan scrolls the arrows. One press per place on the route takes the arrow.
+    for (const step of route) {
+      await pressWhenSaid(page, keys, exactly(step.label));
+      expect((await probe.focus(page))?.label).toBe(step.label);
+    }
+    await page.getByTestId('scan-pause').click();
+    expect(await probe.focus(page)).toMatchObject({ layerId: 'libraries', label: TARGET });
+    expect(keys.count).toBe(route.length);
+    expect(await probe.inputCount(page)).toBe(keys.count + 1);
+    const line = 'arrow-picker, one switch: ' + keys.count + ' inputs';
+    info.annotations.push({ type: 'inputs', description: line });
+    console.log('[inputs] ' + info.project.name + ' | ' + line);
   });
 
   test('landing shows and says the full information at once, with no extra step', async ({
@@ -185,5 +228,32 @@ test.describe('focus-region: reach Belmont Library', () => {
     }
     await expectAtTarget(page);
     await reportInputs(page, info, 'focus-region, two switches', keys);
+  });
+
+  test('one switch', async ({ page }, info) => {
+    test.slow();
+    await mockCountyService(page);
+    await openStage(page, 'focus-region', {
+      input: 'switch1',
+      verbosity: 'brief',
+      query: { scan: '400' },
+    });
+    const keys = new Presser(page);
+    /** Wait for the scan to read an action out, then press. */
+    const act = (label: string) => pressWhenSaid(page, keys, exactly(label));
+    const label = { N: 'Move north', E: 'Move east', S: 'Move south', W: 'Move west' };
+    await act('Bigger');
+    for (let i = 0; i < 40; i++) {
+      const move = nextMove(await regionBox(page));
+      if (!move) break;
+      await act(label[move]);
+    }
+    await act('List what is inside');
+    await waitForList(page);
+    for (let i = 0; i < 34 && (await probe.focus(page))?.label !== TARGET; i++) {
+      await act('Next result');
+    }
+    expect(await probe.focus(page)).toMatchObject({ layerId: 'libraries', label: TARGET });
+    await reportInputs(page, info, 'focus-region, one switch', keys);
   });
 });

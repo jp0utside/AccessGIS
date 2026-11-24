@@ -356,3 +356,22 @@ export function viewText(result: View): string | null {
       return result.stepM ? 'Step is ' + distanceText(result.stepM) + '.' : null;
   }
 }
+
+type Scan = Extract<CommandResult, { kind: 'scan' }>;
+
+/** "1.5 seconds", "1 second". */
+export function secondsText(ms: number): string {
+  const seconds = Math.round(ms / 100) / 10;
+  return seconds === 1 ? '1 second' : seconds + ' seconds';
+}
+
+export function scanText(result: Scan): string {
+  switch (result.action) {
+    case 'paused':
+      return 'Scanning paused. Press the switch to start it again.';
+    case 'resumed':
+      return 'Scanning.';
+    case 'speed':
+      return secondsText(result.scanMs) + ' on each item.';
+  }
+}

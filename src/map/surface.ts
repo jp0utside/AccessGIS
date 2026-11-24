@@ -57,8 +57,11 @@ export interface MapSurface {
   highlight(target: FeatureFacts | null): void;
   /** Mark a feature that is offered but not yet chosen (switch scanning). */
   candidate(target: FeatureFacts | null): void;
-  /** Outline a grid cell. */
-  outline(bbox: BBox | null): void;
+  /**
+   * Outline a grid cell. With `cursor` the cell itself is what the focus or the scan is on, so
+   * it is drawn in the focus standard; without it the outline is plain ink.
+   */
+  outline(bbox: BBox | null, cursor?: boolean): void;
   /** Show the focus region and keep the view on it. */
   region(bbox: BBox | null): void;
   /** Draw the arrow picker's arrows, or remove them. */
@@ -111,8 +114,8 @@ export class RecordingSurface implements MapSurface {
   candidate(target: FeatureFacts | null): void {
     this.record('candidate', target);
   }
-  outline(bbox: BBox | null): void {
-    this.record('outline', bbox);
+  outline(bbox: BBox | null, cursor?: boolean): void {
+    this.record('outline', bbox, cursor);
   }
   region(bbox: BBox | null): void {
     this.record('region', bbox);

@@ -720,6 +720,16 @@ code {
 .stage-controls [hidden] {
   display: none;
 }
+.scan-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  align-items: center;
+}
+.scan-value {
+  min-width: 6.5em;
+  font-weight: 600;
+}
 .stage-body {
   flex: 1;
   display: flex;
