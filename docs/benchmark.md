@@ -37,6 +37,7 @@ command log.
 | `polygon` | A polygon target | City Boundaries SMC | San Mateo | Half Moon Bay | Find the city of Half Moon Bay, starting from the city of San Mateo. |
 | `crowded` | A target inside a crowded area | Libraries | Millbrae Library | Community Learning Center | Find the Community Learning Center in South San Francisco, starting from Millbrae Library. |
 | `unnamed` | A target with no name (P0) | Caltrain Railway Stations | Caltrain station 16 | Caltrain station 9 | Find Caltrain station 9, in Burlingame, starting from Caltrain station 16, in Redwood City. The stations have no names in the county data. |
+| `large-layer` | A target in a large layer | Wells | Well 1251 | Well 453 | Find Well 453, in Woodside, starting from Well 1251, in Half Moon Bay. The layer has 5,673 wells, which have numbers but no names. |
 
 ## Results
 
@@ -96,6 +97,15 @@ command log.
 | `unnamed` | List | Hilbert curve | 4 | 12 | 5 | 8 | 13.5 s |
 | `unnamed` | Arrow picker, two steps over 8 arrows | Any | 5 | 5 | 2 | 3 | 6 s |
 | `unnamed` | Arrow picker, one step | Any | 5 | 5 | 2 | 3 | 6 s |
+| `large-layer` | Focus region | Any | 27 | 35 | 27 | 8 | 13.5 s |
+| `large-layer` | Reading order | Reading order | 32 | 33 | 4 | 30 | 45 s |
+| `large-layer` | Reading order | Snake | 37 | 38 | 4 | 35 | 52.5 s |
+| `large-layer` | Reading order | Hilbert curve | 39 | 135 | 4 | 132 | 198 s |
+| `large-layer` | List | Reading order | 78 | 199 | 121 | 79 | 118.5 s |
+| `large-layer` | List | Snake | 34 | 37 | 7 | 31 | 46.5 s |
+| `large-layer` | List | Hilbert curve | 74 | 213 | 103 | 111 | 166.5 s |
+| `large-layer` | Arrow picker, two steps over 8 arrows | Any | 362 | 421 | 154 | 267 | 402 s |
+| `large-layer` | Arrow picker, one step | Any | 362 | 418 | 152 | 266 | 400.5 s |
 
 ## The paths taken
 
@@ -157,6 +167,15 @@ The route behind each number, so a result that looks odd can be checked by hand.
 | `unnamed` | List | Hilbert curve | 2 jumps by header or to an end, then 2 steps item by item | 2 jumps by header or to an end, then 8 steps item by item | 2 jumps by header or to an end, then 8 steps item by item |
 | `unnamed` | Arrow picker, two steps over 8 arrows | Any | 2 arrows | 2 arrows | 2 arrows |
 | `unnamed` | Arrow picker, one step | Any | 2 arrows | 2 arrows | 2 arrows |
+| `large-layer` | Focus region | Any | no resize; 7 E, 2 S; list; step to the result | no resize; 7 E, 2 S; list; step to the result | no resize; 7 E, 2 S; list; step to the result |
+| `large-layer` | Reading order | Reading order | out to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward |
+| `large-layer` | Reading order | Snake | out to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward |
+| `large-layer` | Reading order | Hilbert curve | out to the cells, to the cell after, in, back | menu, back to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward |
+| `large-layer` | List | Reading order | 38 jumps by header or to an end, then 40 steps item by item | 60 jumps by header or to an end, then 18 steps item by item | 60 jumps by header or to an end, then 18 steps item by item |
+| `large-layer` | List | Snake | 3 jumps by header or to an end, then 31 steps item by item | 3 jumps by header or to an end, then 31 steps item by item | 3 jumps by header or to an end, then 31 steps item by item |
+| `large-layer` | List | Hilbert curve | 35 jumps by header or to an end, then 39 steps item by item | 51 jumps by header or to an end, then 60 steps item by item | 51 jumps by header or to an end, then 60 steps item by item |
+| `large-layer` | Arrow picker, two steps over 8 arrows | Any | 144 arrows | 152 arrows, 2 chosen in two steps | 152 arrows, 2 chosen in two steps |
+| `large-layer` | Arrow picker, one step | Any | 144 arrows | 152 arrows | 152 arrows |
 
 ## History: the Milestone 2 table
 

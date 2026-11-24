@@ -5,7 +5,7 @@
 
 import { vi } from 'vitest';
 import type { BenchmarkTask } from '../../src/benchmark/tasks';
-import type { CommandResult, InputProfileId } from '../../src/commands/types';
+import type { ArrowGroupKey, CommandResult, InputProfileId } from '../../src/commands/types';
 import {
   DIRECTIONS,
   type Direction8,
@@ -13,7 +13,7 @@ import {
   type IndexEntry,
   type OrderKind,
 } from '../../src/data/types';
-import { bearingDirection } from '../../src/describe/phrases';
+import { atSameSpot, bearingDirection } from '../../src/describe/phrases';
 import { createArrowPickerMode } from '../../src/modes/arrow-picker';
 import {
   REGION_MAX_WIDTH_M,
@@ -56,7 +56,7 @@ export interface Variant {
   orders: readonly OrderKind[] | null;
   settings?: Partial<Settings>;
   solve(d: Driver): Promise<string>;
-  make(d: { features: IndexEntry[] }): Mode;
+  make(d: { features: IndexEntry[]; recordLimit: number }): Mode;
 }
 
 const SCAN_MS = DEFAULT_SETTINGS.scanMs;
@@ -418,14 +418,17 @@ const offered = (d: Driver): FeatureId | null => {
  */
 function groupPlace(d: Driver, at: FeatureId, index: number) {
   const list = arrowsOf(d, at);
-  const directions = DIRECTIONS.filter((dir) =>
-    list.some((link) => bearingDirection(link.bearingDeg) === dir),
+  // The mode's own grouping: places at the same spot first, then the directions clockwise.
+  const keyOf = (link: (typeof list)[number]): ArrowGroupKey =>
+    atSameSpot(link.distanceM) ? 'here' : bearingDirection(link.bearingDeg);
+  const keys = (['here', ...DIRECTIONS] as ArrowGroupKey[]).filter((key) =>
+    list.some((link) => keyOf(link) === key),
   );
-  const direction = bearingDirection(list[index]!.bearingDeg);
-  const inGroup = list.filter((link) => bearingDirection(link.bearingDeg) === direction);
+  const direction = keyOf(list[index]!);
+  const inGroup = list.filter((link) => keyOf(link) === direction);
   return {
     direction,
-    group: directions.indexOf(direction),
+    group: keys.indexOf(direction),
     place: inGroup.indexOf(list[index]!),
   };
 }
@@ -476,15 +479,22 @@ export async function solveArrowPicker(d: Driver): Promise<string> {
 // Focus region
 // ---------------------------------------------------------------------------
 
-/** The live query, answered from the snapshot: the features whose point is in the box. */
-export function snapshotQuery(features: IndexEntry[]): RegionQuery {
-  return (_url, _oid, [w, s, e, n]) =>
-    Promise.resolve({
-      features: features
-        .filter((f) => f.point[0] >= w && f.point[0] <= e && f.point[1] >= s && f.point[1] <= n)
-        .map((f) => ({ id: f.id, attributes: f.properties })),
-      exceededLimit: false,
+/**
+ * The live query, answered from the snapshot: the features whose point is in the box, in the
+ * order of their ids, cut at the service's record limit as the real service cuts them.
+ */
+export function snapshotQuery(features: IndexEntry[], limit = Infinity): RegionQuery {
+  const byId = [...features].sort((a, b) => a.id - b.id);
+  return (_url, _oid, [w, s, e, n]) => {
+    const inside = byId.filter(
+      (f) => f.point[0] >= w && f.point[0] <= e && f.point[1] >= s && f.point[1] <= n,
+    );
+    return Promise.resolve({
+      features: inside.slice(0, limit).map((f) => ({ id: f.id, attributes: f.properties })),
+      exceededLimit: inside.length > limit,
+      total: inside.length > limit ? inside.length : null,
     });
+  };
 }
 
 interface RegionPlan {
@@ -595,7 +605,8 @@ export const VARIANTS: Variant[] = [
     mode: 'focus-region',
     label: 'Focus region',
     orders: null,
-    make: ({ features }) => createFocusRegionMode({ query: snapshotQuery(features) }),
+    make: ({ features, recordLimit }) =>
+      createFocusRegionMode({ query: snapshotQuery(features, recordLimit) }),
     // The focus region is solved by playing every plan: see measure().
     solve: async () => '',
   },
@@ -648,7 +659,12 @@ async function withMode<T>(
   );
   vi.useFakeTimers();
   try {
-    h.manager.enter(variant.make({ features: [...h.ctx.session.layer.features.values()] }));
+    h.manager.enter(
+      variant.make({
+        features: [...h.ctx.session.layer.features.values()],
+        recordLimit: h.ctx.session.layer.meta.maxRecordCount ?? Infinity,
+      }),
+    );
     return await run(new Driver(h, profile, task));
   } finally {
     h.dispose();

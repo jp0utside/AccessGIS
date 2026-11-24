@@ -296,6 +296,8 @@ The default focus layer of `starter` is Libraries. `layer.next` (L on the keyboa
 
 Milestone 3 added `nested`: Census Tracts (173) and Census Block Groups (499), linked tract to block group, for zone navigation (section 12.5). Its default focus layer is Census Tracts. It has no city or district layer, so its places are announced without "in Belmont". Each scenario also lists its hierarchy (section 4). The explainer page of every mode links to each scenario.
 
+Milestone 3 also added `wells`: the county Wells layer (5,673 points) with City Boundaries and Supervisor Districts for context and hierarchy (section 12.7). Its default focus layer is Wells. It is the first scenario with a layer over the service's limit of 2,000 features a request, and the first that shares layers with another scenario.
+
 ## 8. Site decisions (Milestone 1)
 
 - **Routing.** One HTML file and a small router in `src/main.ts`. Links are ordinary links, so every route is a full page load and every mode starts clean. The dev server and any host must serve `index.html` for unknown paths.
@@ -467,4 +469,46 @@ The two focus commands that were in the vocabulary since Milestone 1 are built. 
 ### 12.6 List flattening mode (`list`)
 
 A fourth mode: section 5.4. It ships with the full checklist: its spec, unit tests for its commands and for what each item says (`tests/unit/list.test.ts`), the shared teardown test, a task test for every input profile and its embedded behavior (`tests/e2e/list.spec.ts`), the axe-core runs on its explainer, stage and example page routes, and its rows in the benchmark. The mode contract gained one optional field, `ctx.list`.
+
+### 12.7 A large-layer scenario (`wells`)
+
+The county Wells layer has 5,673 points, over the service's limit of 2,000 features for one request.
+
+**Snapshot.** Paging as in `docs/DATA.md`: 3 requests, 5,673 features, which is the service's own count. `meta.json` now records the service's `maxRecordCount` and how many requests the snapshot took.
+
+**Fields left out.** The brief said to leave out `APN` (a parcel number). The `Name` field turned out to be a street address in most records, and `Comments` is free text that sometimes names an owner. Those two, and `PermitNumber`, `Driller` and `TempLink`, are left out as well: a layer's `omitFields` in the catalog are never asked for, so they are in no file. The snapshot keeps `Type`, `Diameter`, `DTW` and `TD`. Wells are labeled "Well 1251" from the object id, like the Caltrain stations. The focus region's live query asks only for the kept fields too, so a field that was left out does not come back that way.
+
+**Decoration time.** With the Milestone 2 build code, decorating 5,673 points did not finish in 10 minutes. It now takes about 8 seconds for the wells layer and under 10 for the scenario. What changed:
+
+- Distance and bearing are Turf's formulas written out in `scripts/decorate-lib.ts`. Turf wraps each call in checks and objects, and a large layer needs tens of millions of calls. A test checks that the written-out formulas give exactly Turf's numbers, and the starter and nested files came out byte for byte the same.
+- `nearestIn` keeps the nearest few while going through the others once, instead of sorting all of them for every feature.
+- Bridges (section 4, adjacency) are first tried from the natural neighbor links that were trimmed as too long, shortest first. The shortest link out of any group of points is always a Delaunay edge, so these are the right candidates, and the search over all pairs has nothing left to do.
+- Points at the same spot are bridged directly. 265 wells are within a meter of an earlier well (one spot has 28). The triangulation leaves such points out, and the old code then searched all pairs once for each of them. This was most of the 10 minutes.
+
+**Decoration size.** `neighbors.json` came out at 3.9 MB, over the limit of "a few MB" (the script warns over 3 MB). It was not shipped like that. A layer marked `large` in the catalog now gets no nearest neighbor per compass sector (`sectors` is empty and the file says `sectorsOmitted`): finding them was the slowest step left, and no mode has moved by them since Milestone 2. The arrow picker's `adjacent` links are complete. Sizes now, uncompressed: `around.json` 2.65 MB, `order.json` 1.88 MB, `neighbors.json` 1.74 MB, `index.json` 1.06 MB, the rest under 1 MB each; about 9 MB for the scenario, and about 1.2 MB gzipped. A test keeps every decoration file of the scenario under 3 MB. All of it is loaded when the stage opens, which takes 2 to 3.5 seconds on a laptop.
+
+**The focus region hits the real record limit.** A region 40 miles wide over the county holds almost every well. The live service returns 2,000 features and `exceededTransferLimit`. The mode then asks the service for the count alone, and says:
+
+> This region holds 5,635 wells, but the service lists only 2,000 at a time. 3,635 are missing from this list. Make the region smaller to reach them all. The first 2,000: Well 261, Well 925, Well 593, Well 1921, Well 1589 and 1,995 more.
+
+That is the text from a live query on 2026-11-24 (`LIVE=1 npx playwright test tests/e2e/wells.spec.ts -g "real service"`; the test is skipped without `LIVE=1`, and the other tests answer the query from the snapshot, cut at 2,000 in the same way). If the count cannot be had, it says "This region holds more than 2,000 wells, and the service lists only 2,000 at a time. Some are missing from this list." Only the listed wells can be stepped through. The live service does not return features in the order of their ids, so which 2,000 come back is the service's choice.
+
+**The other modes at this size.** Each stage opens in 2 to 3.5 seconds and draws a key press within one or two frames, because nothing is searched at run time (measured in the page by `tests/e2e/wells.spec.ts`). Whether they are usable is a different question, and the benchmark task `large-layer` (Well 1251 in Half Moon Bay to Well 453 in Woodside, about 9 miles) answers it:
+
+| Mode | Keyboard | Two switches | One switch |
+| --- | --- | --- | --- |
+| Focus region | 27 | 35 | 27 presses, 8 scan steps, 13.5 s |
+| Reading order (reading order) | 32 | 33 | 4 presses, 30 scan steps, 45 s |
+| List (reading order) | 78 | 199 | 121 presses, 79 scan steps, 118.5 s |
+| List (snake) | 34 | 37 | 7 presses, 31 scan steps, 46.5 s |
+| Arrow picker | 362 | 421 | 154 presses, 267 scan steps, 402 s |
+
+- **Reading order holds up.** 86 cells, then the wells of one cell. The cost is the largest cells: one has 470 wells, and a target late in it is hundreds of steps away.
+- **The list works but is long.** 5,673 lines are real page content and stay responsive. The header jumps carry most of the way; how far depends on where the headers fall in the chosen order, which is why snake order is so much cheaper for this target.
+- **The arrow picker does not scale to a long hop.** Every arrow goes to a next-door well, so 9 miles is 144 arrows. Two-step scanning does not help, because few wells have more than 8 arrows. It is still fine for looking around a well. It needs a way to travel far (section 13).
+- **The focus region is the cheapest here**, which is the opposite of the small layers: with 5,673 points a region 2.5 miles wide already holds few enough to list. Its best case assumes the tester knows which way to go.
+
+**Wells at the same spot.** Two features under a meter apart have no direction between them. Announcements say "at the same spot" instead of "50 feet north", and in two-step arrow scanning they are a group of their own, "At the same spot, 27 places", before the compass directions.
+
+**Shared layers.** Cities and districts are decorated a second time for this scenario, in `public/data/cities/in-wells/` and `public/data/supervisor-districts/in-wells/`, because their `around.json` and `hierarchy.json` depend on the wells. The hierarchy is district, city, well; 94 wells are in no city.
 

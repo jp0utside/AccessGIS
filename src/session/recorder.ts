@@ -69,11 +69,25 @@ export const RECORDING_KEY = 'map-lab.recording.v1';
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
+/** How many names of a long region list a recording keeps. */
+const LISTED_KEPT = 20;
+
 /**
  * A command menu result carries the whole menu, row by row, so that views can draw it. A
  * recording keeps what was chosen and how long the list was, not every row every time.
  */
 export function compactResult(result: CommandResult): unknown {
+  if (result.kind === 'regionListed' && result.names.length > LISTED_KEPT) {
+    // A region of a large layer lists up to 2,000 features. The recording keeps the counts
+    // and the first few names.
+    const { features, names, ...rest } = result;
+    return {
+      ...rest,
+      names: names.slice(0, LISTED_KEPT),
+      namesOmitted: names.length - LISTED_KEPT,
+      featureCount: features.length,
+    };
+  }
   if (result.kind !== 'menu') return result;
   const { items, ...menu } = result.menu;
   return { ...result, menu: { ...menu, itemCount: items.length, on: items[menu.index]?.label } };

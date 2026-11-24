@@ -32,7 +32,7 @@ import {
   startMode,
 } from '../base';
 import { startFeature, type Mode, type ModeContext } from '../types';
-import { liveRegionQuery, type RegionQuery } from './live-query';
+import { liveRegionQueryFor, type RegionQuery } from './live-query';
 
 export const REGION_START_WIDTH_M = 4000;
 export const REGION_MIN_WIDTH_M = 500;
@@ -40,6 +40,8 @@ export const REGION_MAX_WIDTH_M = 64000;
 const RESIZE_FACTOR = 2;
 /** How many names are read out before "and N more". */
 const NAMES_SPOKEN = 5;
+/** "5,673": a count as it is written. */
+const numberText = (n: number): string => n.toLocaleString('en-US');
 
 const M_PER_DEG_LAT = 111320;
 const UNIT: Record<Direction8, [east: number, north: number]> = {
@@ -132,7 +134,6 @@ export interface FocusRegionOptions {
 }
 
 export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
-  const query = options.query ?? liveRegionQuery;
   let ctx: ModeContext | null = null;
   let stop: (() => void) | null = null;
   let center: LonLat = [0, 0];
@@ -169,6 +170,11 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
     const layerId = c.session.layerId;
     const def = layerDef(layerId);
     const meta = c.session.layer.meta;
+    // The live query asks only for the fields the snapshot has, so a field that was left
+    // out of the snapshot on purpose does not come back this way.
+    const query =
+      options.query ??
+      liveRegionQueryFor(meta.omittedFields?.length ? meta.fields.map((f) => f.name) : null);
     query(def.url, meta.objectIdField, bbox()).then(
       (answer) => {
         if (ctx !== c || asked !== generation) return;
@@ -189,6 +195,7 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
           command: 'region.open',
           count: answer.features.length,
           exceededLimit: answer.exceededLimit,
+          total: answer.total ?? null,
           noun: def.noun,
           features,
           names,
@@ -320,15 +327,40 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
           if (result.count === 0) return 'No ' + result.noun.many + ' here.';
           const spoken = result.names.slice(0, NAMES_SPOKEN);
           const more = result.names.length - spoken.length;
-          let text =
-            capitalize(countNoun(result.count, result.noun)) +
-            ': ' +
-            joinList(more > 0 ? [...spoken, more + ' more'] : spoken) +
-            '.';
-          if (result.exceededLimit) {
-            text += ' The service stopped at its record limit. There are more.';
+          const names = joinList(more > 0 ? [...spoken, numberText(more) + ' more'] : spoken);
+          if (!result.exceededLimit) {
+            return capitalize(countNoun(result.count, result.noun)) + ': ' + names + '.';
           }
-          return text;
+          // The service returns only so many features for one request. Say how many are
+          // missing when that is known, and what to do about it.
+          const limit = numberText(result.count);
+          const total = result.total;
+          const head =
+            total && total > result.count
+              ? 'This region holds ' +
+                numberText(total) +
+                ' ' +
+                result.noun.many +
+                ', but the service lists only ' +
+                limit +
+                ' at a time. ' +
+                numberText(total - result.count) +
+                ' are missing from this list.'
+              : 'This region holds more than ' +
+                limit +
+                ' ' +
+                result.noun.many +
+                ', and the service lists only ' +
+                limit +
+                ' at a time. Some are missing from this list.';
+          return (
+            head +
+            ' Make the region smaller to reach them all. The first ' +
+            limit +
+            ': ' +
+            names +
+            '.'
+          );
         }
         case 'scanItem':
           return brief

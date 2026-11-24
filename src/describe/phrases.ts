@@ -2,6 +2,7 @@
 // Nothing here measures, compares or looks up anything spatial (AGENTS.md, architecture rule 3).
 
 import type {
+  ArrowGroupKey,
   BlockedReason,
   CellFacts,
   CommandResult,
@@ -53,6 +54,26 @@ export function distanceText(meters: number): string {
   return Math.round(miles) + ' miles';
 }
 
+/**
+ * True when a precomputed distance says two features are at the same spot (under a meter).
+ * They then have no direction between them, and "50 feet north" would be wrong.
+ */
+export function atSameSpot(distanceM: number): boolean {
+  return distanceM < 1;
+}
+
+/** "1.2 miles south" or "at the same spot": how one place lies from another. */
+export function offsetText(distanceM: number, bearingDeg: number): string {
+  return atSameSpot(distanceM)
+    ? 'at the same spot'
+    : distanceText(distanceM) + ' ' + directionWord(bearingDirection(bearingDeg));
+}
+
+/** "North" or "At the same spot": the name of a group of arrows. */
+export function arrowGroupWord(key: ArrowGroupKey): string {
+  return key === 'here' ? 'At the same spot' : capitalize(directionWord(key));
+}
+
 export function countNoun(count: number, noun: Noun): string {
   return count + ' ' + (count === 1 ? noun.one : noun.many);
 }
@@ -79,15 +100,7 @@ export function placeText(feature: FeatureFacts, verbosity: Verbosity): string {
 export function nearestText(feature: FeatureFacts): string {
   const near = feature.context?.nearestNamed;
   if (!near) return '';
-  return (
-    'Nearest: ' +
-    near.name +
-    ', ' +
-    distanceText(near.distanceM) +
-    ' ' +
-    directionWord(bearingDirection(near.bearingDeg)) +
-    '.'
-  );
+  return 'Nearest: ' + near.name + ', ' + offsetText(near.distanceM, near.bearingDeg) + '.';
 }
 
 export function factsText(facts: Fact[]): string {
@@ -130,9 +143,9 @@ type Candidate = Extract<CommandResult, { kind: 'candidate' }>;
 export function candidateText(result: Candidate, verbosity: Verbosity): string {
   if (verbosity === 'brief') return result.target.label;
   return (
-    capitalize(directionWord(result.direction)) +
-    ', ' +
-    distanceText(result.distanceM) +
+    (atSameSpot(result.distanceM)
+      ? 'At the same spot'
+      : capitalize(directionWord(result.direction)) + ', ' + distanceText(result.distanceM)) +
     ': ' +
     result.target.label +
     placeText(result.target, verbosity) +
@@ -140,9 +153,14 @@ export function candidateText(result: Candidate, verbosity: Verbosity): string {
     result.index +
     ' of ' +
     result.total +
-    (result.group ? ' to the ' + directionWord(result.group) : '') +
+    (result.group ? arrowGroupSuffix(result.group) : '') +
     '.'
   );
+}
+
+/** " to the north" or " at the same spot": which group an arrow is counted in. */
+export function arrowGroupSuffix(key: ArrowGroupKey): string {
+  return key === 'here' ? ' at the same spot' : ' to the ' + directionWord(key);
 }
 
 type ArrowGroup = Extract<CommandResult, { kind: 'arrowGroup' }>;
@@ -152,7 +170,7 @@ type ArrowGroup = Extract<CommandResult, { kind: 'arrowGroup' }>;
  * At the full level the places are named.
  */
 export function arrowGroupText(result: ArrowGroup, verbosity: Verbosity): string {
-  const word = capitalize(directionWord(result.direction));
+  const word = arrowGroupWord(result.direction);
   if (verbosity === 'brief') return word + ', ' + result.count;
   const places = result.count === 1 ? '1 place' : result.count + ' places';
   return (
@@ -399,12 +417,8 @@ export function listItemText(
   if (place) parts.push(place);
   if (fromPrevious) {
     parts.push(
-      fromPrevious.distanceM < 1
-        ? 'at the same spot as the previous'
-        : distanceText(fromPrevious.distanceM) +
-            ' ' +
-            directionWord(bearingDirection(fromPrevious.bearingDeg)) +
-            ' of the previous',
+      offsetText(fromPrevious.distanceM, fromPrevious.bearingDeg) +
+        (atSameSpot(fromPrevious.distanceM) ? ' as the previous' : ' of the previous'),
     );
   }
   return parts.join(', ');
@@ -507,14 +521,7 @@ export function aroundText(result: Around): string {
     result.feature.label +
     ': ' +
     result.items
-      .map(
-        (item) =>
-          item.label +
-          ', ' +
-          distanceText(item.distanceM) +
-          ' ' +
-          directionWord(bearingDirection(item.bearingDeg)),
-      )
+      .map((item) => item.label + ', ' + offsetText(item.distanceM, item.bearingDeg))
       .join('; ') +
     '.'
   );

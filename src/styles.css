@@ -999,7 +999,8 @@ code {
 .list-body li.is-scanned {
   background: var(--focus);
   color: var(--focus-text);
-  font-weight: 600;
+  /* Nothing here changes the size of the line: in a list of thousands of lines, a mark that
+     did would make the browser lay the whole list out again on every step. */
   box-shadow:
     inset 0 -5px 0 var(--focus-text),
     0 0 0 2px var(--focus-text);

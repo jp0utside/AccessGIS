@@ -5,16 +5,20 @@
 
 import { describeFacts } from '../commands/core';
 import type {
+  ArrowGroupKey,
   CommandHandler,
   CommandId,
   CommandResult,
   Fact,
   FeatureFacts,
 } from '../commands/types';
-import { DIRECTIONS, type AdjacentLink, type Direction8 } from '../data/types';
+import { DIRECTIONS, type AdjacentLink } from '../data/types';
 import {
   arrowCountText,
+  arrowGroupSuffix,
   arrowGroupText,
+  arrowGroupWord,
+  atSameSpot,
   bearingDirection,
   candidateText,
   capitalize,
@@ -89,7 +93,7 @@ const BACK_STOP = 'Back to the directions';
 /** One thing the scroll can stop on. */
 type Stop =
   | { kind: 'arrow'; link: AdjacentLink }
-  | { kind: 'group'; direction: Direction8; links: AdjacentLink[] }
+  | { kind: 'group'; direction: ArrowGroupKey; links: AdjacentLink[] }
   | { kind: 'menu' }
   | { kind: 'back' };
 
@@ -99,7 +103,7 @@ export function createArrowPickerMode(): Mode {
   /** Index into stops() of the stop on offer, or -1 when none is. */
   let arrowIndex = -1;
   /** Two-step scanning: the direction whose arrows are being scrolled, or null in step 1. */
-  let openGroup: Direction8 | null = null;
+  let openGroup: ArrowGroupKey | null = null;
 
   /** The features next to a feature, clockwise from north, from neighbors.json. */
   const arrowsOf = (id: number | null): AdjacentLink[] =>
@@ -122,18 +126,26 @@ export function createArrowPickerMode(): Mode {
     return profile !== 'keyboard' && arrowGroupOver > 0 && arrows().length > arrowGroupOver;
   };
 
-  /** The arrows by compass direction, clockwise from north; only directions that have arrows. */
-  const groups = (): { direction: Direction8; links: AdjacentLink[] }[] => {
-    // The bearing of every arrow was computed in the build step; this only sorts them by it.
-    const byDirection = new Map<Direction8, AdjacentLink[]>();
+  /**
+   * The group an arrow belongs to: the compass word for its bearing, or "here" for a place at
+   * the very spot of this one. Both the bearing and the distance come from the build step.
+   */
+  const groupOf = (link: AdjacentLink): ArrowGroupKey =>
+    atSameSpot(link.distanceM) ? 'here' : bearingDirection(link.bearingDeg);
+
+  /**
+   * The arrows by group: places at the same spot first, then the compass directions clockwise
+   * from north. Only groups that have arrows.
+   */
+  const groups = (): { direction: ArrowGroupKey; links: AdjacentLink[] }[] => {
+    const byGroup = new Map<ArrowGroupKey, AdjacentLink[]>();
     for (const link of arrows()) {
-      const direction = bearingDirection(link.bearingDeg);
-      byDirection.set(direction, [...(byDirection.get(direction) ?? []), link]);
+      const key = groupOf(link);
+      byGroup.set(key, [...(byGroup.get(key) ?? []), link]);
     }
-    return DIRECTIONS.filter((d) => byDirection.has(d)).map((direction) => ({
-      direction,
-      links: byDirection.get(direction)!,
-    }));
+    return (['here', ...DIRECTIONS] as ArrowGroupKey[])
+      .filter((key) => byGroup.has(key))
+      .map((direction) => ({ direction, links: byGroup.get(direction)! }));
   };
 
   /** What the scroll stops on now, in order. */
@@ -326,10 +338,10 @@ export function createArrowPickerMode(): Mode {
     // No single place is on offer, so the place you are at keeps the focus mark.
     c.surface.candidate(null);
     c.surface.highlight(focus);
-    drawArrows((link) => bearingDirection(link.bearingDeg) === result.direction);
+    drawArrows((link) => groupOf(link) === result.direction);
     c.panel.show({
       kicker: 'Direction ' + result.index + ' of ' + result.total,
-      title: capitalize(directionWord(result.direction)),
+      title: arrowGroupWord(result.direction),
       rows: [
         { label: 'Places', value: String(result.count) },
         ...result.names.map((name) => ({ label: '', value: name })),
@@ -349,12 +361,16 @@ export function createArrowPickerMode(): Mode {
         result.index +
         ' of ' +
         result.total +
-        (result.group ? ' to the ' + directionWord(result.group) : '') +
+        (result.group ? arrowGroupSuffix(result.group) : '') +
         ' points to',
       title: result.target.label,
       rows: [
-        { label: 'Direction', value: capitalize(directionWord(result.direction)) },
-        { label: 'Distance', value: distanceText(result.distanceM) },
+        ...(atSameSpot(result.distanceM)
+          ? [{ label: 'Where', value: 'At the same spot' }]
+          : [
+              { label: 'Direction', value: capitalize(directionWord(result.direction)) },
+              { label: 'Distance', value: distanceText(result.distanceM) },
+            ]),
         ...placeRows(result.target),
       ],
     });

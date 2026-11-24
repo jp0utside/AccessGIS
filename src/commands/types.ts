@@ -139,6 +139,12 @@ export interface MenuFacts {
   index: number;
 }
 
+/**
+ * A group of arrows in two-step scanning: a compass direction, or "here" for places at the
+ * very spot of the focused one, which have no direction.
+ */
+export type ArrowGroupKey = Direction8 | 'here';
+
 export type BlockedReason =
   | 'not-available'
   | 'empty'
@@ -269,12 +275,12 @@ export type CommandResult =
        * Set in two-step scanning: the arrow is one of the arrows of this compass group, and
        * index and total count inside the group.
        */
-      group?: Direction8;
+      group?: ArrowGroupKey;
     })
   | (Base & {
       // Two-step arrow scanning, step 1: a compass direction that has arrows.
       kind: 'arrowGroup';
-      direction: Direction8;
+      direction: ArrowGroupKey;
       /** How many arrows point this way. */
       count: number;
       /** The places they lead to, clockwise. */
@@ -295,6 +301,8 @@ export type CommandResult =
       kind: 'regionListed';
       count: number;
       exceededLimit: boolean;
+      /** How many are in the region in all, when the list was cut short and that is known. */
+      total?: number | null;
       noun: Noun;
       /** Listed features that are also in the snapshot, so they can be stepped through. */
       features: FeatureFacts[];

@@ -66,6 +66,17 @@
       "target": 9,
       "targetLabel": "Caltrain station 9",
       "question": "Find Caltrain station 9, in Burlingame, starting from Caltrain station 16, in Redwood City. The stations have no names in the county data."
+    },
+    {
+      "id": "large-layer",
+      "kind": "A target in a large layer",
+      "scenario": "wells",
+      "layer": "wells",
+      "start": 1251,
+      "startLabel": "Well 1251",
+      "target": 453,
+      "targetLabel": "Well 453",
+      "question": "Find Well 453, in Woodside, starting from Well 1251, in Half Moon Bay. The layer has 5,673 wells, which have numbers but no names."
     }
   ]
 }
