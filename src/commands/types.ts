@@ -286,6 +286,13 @@ export interface InputSource {
   auto?: boolean;
 }
 
+/** A physical press the input timing settings dropped. */
+export interface IgnoredPress {
+  t: number;
+  source: InputSource;
+  reason: 'debounce' | 'too-short';
+}
+
 export interface LogEntry {
   seq: number;
   /** Milliseconds since the epoch. */

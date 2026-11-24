@@ -2,6 +2,13 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Scanner } from '../../src/input/scanner';
+import {
+  PressInterpreter,
+  timingIsOn,
+  type PressEvent,
+  type TimingSettings,
+} from '../../src/input/timing';
+import { DEFAULT_SETTINGS } from '../../src/session/settings';
 import { inputToken } from '../../src/input/profiles';
 import { createArrowPickerMode } from '../../src/modes/arrow-picker';
 import { createFocusRegionMode } from '../../src/modes/focus-region';
@@ -234,5 +241,255 @@ describe('one switch (switch1 profile)', () => {
     h.manager.enter(createArrowPickerMode());
     expect(h.press('Escape').defaultPrevented).toBe(true);
     expect(h.manager.current).toBeNull();
+  });
+});
+
+describe('press timing interpreter', () => {
+  const OFF: TimingSettings = {
+    debounceMs: 0,
+    holdMs: 0,
+    longHoldMs: 0,
+    longHoldCommand: 'menu.open',
+    multiCount: 0,
+    multiWindowMs: 1000,
+    multiCommand: 'menu.open',
+  };
+  const make = (timing: Partial<TimingSettings>) => {
+    vi.useFakeTimers();
+    const events: PressEvent[] = [];
+    const settings = { ...OFF, ...timing };
+    const presses = new PressInterpreter(
+      () => settings,
+      (e) => events.push(e),
+    );
+    /** Press and let go after `heldMs`. */
+    const tap = (token: string, heldMs = 30): void => {
+      presses.down(token);
+      vi.advanceTimersByTime(heldMs);
+      presses.up(token);
+    };
+    return { events, presses, tap, settings };
+  };
+  const kinds = (events: PressEvent[]) =>
+    events.map((e) =>
+      e.kind === 'ignored' ? e.reason : e.kind === 'pattern' ? e.pattern : 'press',
+    );
+
+  it('all off by default: every key down is a press, repeats included', () => {
+    expect(timingIsOn(DEFAULT_SETTINGS)).toBe(false);
+    const { events, presses } = make({});
+    presses.down('switch1');
+    presses.down('switch1', true);
+    presses.up('switch1');
+    expect(kinds(events)).toEqual(['press', 'press']);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('debounce ignores presses that follow the last one too closely', () => {
+    const { events, tap } = make({ debounceMs: 300 });
+    tap('switch1', 40);
+    // A tremor: two more touches 100 ms apart.
+    vi.advanceTimersByTime(100);
+    tap('switch1', 40);
+    vi.advanceTimersByTime(100);
+    tap('switch1', 40);
+    expect(kinds(events)).toEqual(['press', 'debounce', 'debounce']);
+    // After a quiet gap, measured from the end of the last press that counted.
+    vi.advanceTimersByTime(300);
+    tap('switch1', 40);
+    expect(kinds(events)).toEqual(['press', 'debounce', 'debounce', 'press']);
+    // Another input is not held back by this one.
+    tap('switch2', 40);
+    expect(kinds(events).slice(-1)).toEqual(['press']);
+  });
+
+  it('hold duration: a press must last long enough to count, and counts on release', () => {
+    const { events, presses, tap } = make({ holdMs: 200 });
+    tap('switch1', 199);
+    expect(kinds(events)).toEqual(['too-short']);
+    presses.down('switch1');
+    vi.advanceTimersByTime(200);
+    // Nothing happens until the key is let go.
+    expect(events).toHaveLength(1);
+    presses.up('switch1');
+    expect(kinds(events)).toEqual(['too-short', 'press']);
+    // Keyboard auto-repeat while holding is not another press.
+    presses.down('Enter');
+    presses.down('Enter', true);
+    presses.down('Enter', true);
+    vi.advanceTimersByTime(250);
+    presses.up('Enter');
+    expect(kinds(events)).toEqual(['too-short', 'press', 'press']);
+  });
+
+  it('long hold runs its command once, at the set time, instead of the plain press', () => {
+    const { events, presses, tap } = make({ longHoldMs: 800, longHoldCommand: 'mode.help' });
+    presses.down('switch1');
+    vi.advanceTimersByTime(799);
+    expect(events).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(events).toEqual([
+      { kind: 'pattern', token: 'switch1', pattern: 'long-hold', command: 'mode.help', presses: 1 },
+    ]);
+    vi.advanceTimersByTime(5000);
+    presses.up('switch1');
+    expect(events).toHaveLength(1);
+    // A shorter press is a plain press, when it is let go.
+    tap('switch1', 300);
+    expect(kinds(events)).toEqual(['long-hold', 'press']);
+  });
+
+  it('several presses inside the window are a pattern; slower presses are not', () => {
+    const { events, tap } = make({ multiCount: 3, multiWindowMs: 1000, multiCommand: 'mode.exit' });
+    tap('switch1');
+    vi.advanceTimersByTime(300);
+    tap('switch1');
+    vi.advanceTimersByTime(300);
+    tap('switch1');
+    expect(kinds(events)).toEqual(['press', 'press', 'multi-press']);
+    expect(events[2]).toMatchObject({ command: 'mode.exit', presses: 3 });
+    // The count starts again after a pattern.
+    vi.advanceTimersByTime(100);
+    tap('switch1');
+    expect(kinds(events).slice(-1)).toEqual(['press']);
+    // Three presses spread over more than a second are three plain presses.
+    vi.advanceTimersByTime(2000);
+    tap('switch1');
+    vi.advanceTimersByTime(600);
+    tap('switch1');
+    vi.advanceTimersByTime(600);
+    tap('switch1');
+    expect(kinds(events).slice(-3)).toEqual(['press', 'press', 'press']);
+  });
+
+  it('settings combine: debounce, then hold duration, then patterns', () => {
+    const { events, presses, tap } = make({
+      debounceMs: 200,
+      holdMs: 100,
+      longHoldMs: 1000,
+      multiCount: 2,
+      multiWindowMs: 1500,
+    });
+    tap('switch1', 50);
+    expect(kinds(events)).toEqual(['too-short']);
+    tap('switch1', 150);
+    vi.advanceTimersByTime(50);
+    tap('switch1', 150);
+    vi.advanceTimersByTime(300);
+    tap('switch1', 150);
+    expect(kinds(events)).toEqual(['too-short', 'press', 'debounce', 'multi-press']);
+    vi.advanceTimersByTime(300);
+    presses.down('switch1');
+    vi.advanceTimersByTime(1000);
+    expect(kinds(events).slice(-1)).toEqual(['long-hold']);
+    // reset drops a press in progress and its timer.
+    presses.up('switch1');
+    vi.advanceTimersByTime(500);
+    presses.down('switch1');
+    presses.reset();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(5000);
+    expect(kinds(events).slice(-1)).toEqual(['long-hold']);
+  });
+});
+
+describe('press timing in a mode', () => {
+  /** Press a key on the host and let go after `heldMs`. */
+  const tap = (key: string, heldMs = 30): void => {
+    h.press(key);
+    vi.advanceTimersByTime(heldMs);
+    h.release(key);
+  };
+
+  it('a long hold runs its command and the log says which pattern did it', async () => {
+    h = await makeHarness({ profile: 'switch2', longHoldMs: 800, longHoldCommand: 'mode.help' });
+    vi.useFakeTimers();
+    h.manager.enter(createReadingOrderMode());
+    tap(' ', 100);
+    expect(lastEntry()).toMatchObject({
+      command: 'cell.next',
+      source: { profile: 'switch2', input: 'switch1' },
+    });
+    expect(lastEntry().source!.pattern).toBeUndefined();
+    tap(' ', 900);
+    expect(lastEntry()).toMatchObject({
+      command: 'mode.help',
+      source: { profile: 'switch2', input: 'switch1', pattern: 'long-hold', presses: 1 },
+    });
+    // The long hold did not also move to the next cell.
+    expect(log().filter((e) => e.command === 'cell.next')).toHaveLength(1);
+    expect(h.ctx.registry.inputCount()).toBe(2);
+  });
+
+  it('a long hold mapped to "leave" gives switch users a way out of the stage', async () => {
+    h = await makeHarness({ profile: 'switch1', longHoldMs: 1000, longHoldCommand: 'mode.exit' });
+    vi.useFakeTimers();
+    const mode = createArrowPickerMode();
+    h.manager.enter(mode);
+    h.press(' ');
+    vi.advanceTimersByTime(1000);
+    expect(h.manager.current).toBeNull();
+    expect(h.left).toEqual([mode]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('three quick presses run the pattern; each press is counted once', async () => {
+    h = await makeHarness({
+      profile: 'keyboard',
+      multiCount: 3,
+      multiWindowMs: 1000,
+      multiCommand: 'mode.help',
+    });
+    vi.useFakeTimers();
+    h.manager.enter(createReadingOrderMode());
+    tap('ArrowRight');
+    vi.advanceTimersByTime(200);
+    tap('ArrowRight');
+    vi.advanceTimersByTime(200);
+    tap('ArrowRight');
+    expect(log().map((e) => e.command)).toEqual(['cell.next', 'cell.next', 'mode.help']);
+    expect(lastEntry().source).toMatchObject({ pattern: 'multi-press', presses: 3 });
+    expect(h.ctx.registry.inputCount()).toBe(3);
+    expect(h.ctx.registry.pressCount()).toBe(3);
+  });
+
+  it('debounce and hold duration drop presses, and the dropped presses are still counted', async () => {
+    h = await makeHarness({ profile: 'switch2', debounceMs: 400, holdMs: 150 });
+    vi.useFakeTimers();
+    h.manager.enter(createReadingOrderMode());
+    tap(' ', 60);
+    expect(log()).toHaveLength(0);
+    tap(' ', 200);
+    vi.advanceTimersByTime(100);
+    tap(' ', 200);
+    expect(log().map((e) => e.command)).toEqual(['cell.next']);
+    expect(h.ctx.registry.ignored.map((i) => i.reason)).toEqual(['too-short', 'debounce']);
+    expect(h.ctx.registry.inputCount()).toBe(1);
+    expect(h.ctx.registry.pressCount()).toBe(3);
+    // A timing setting can be changed while the mode runs.
+    h.ctx.settings.set({ debounceMs: 0, holdMs: 0 });
+    h.press(' ');
+    expect(log()).toHaveLength(2);
+  });
+
+  it('Escape is never delayed or dropped', async () => {
+    h = await makeHarness({ profile: 'keyboard', holdMs: 500, debounceMs: 1000, longHoldMs: 900 });
+    vi.useFakeTimers();
+    h.manager.enter(createReadingOrderMode());
+    h.press('Escape');
+    expect(h.manager.current).toBeNull();
+  });
+
+  it('a press in progress is dropped when the map loses focus, and on exit', async () => {
+    h = await makeHarness({ profile: 'switch2', longHoldMs: 800, longHoldCommand: 'mode.help' });
+    vi.useFakeTimers();
+    h.manager.enter(createReadingOrderMode());
+    h.press(' ');
+    h.host.dispatchEvent(new FocusEvent('focusout', { relatedTarget: document.body }));
+    vi.advanceTimersByTime(5000);
+    expect(log()).toHaveLength(0);
+    h.press(' ');
+    h.manager.exit();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

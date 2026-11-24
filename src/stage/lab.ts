@@ -39,6 +39,9 @@ export interface LabOptions {
 export interface LabProbe {
   log(): unknown[];
   inputCount(): number;
+  /** Every physical press, including those the input timing settings dropped. */
+  pressCount(): number;
+  ignored(): unknown[];
   announcements(): string[];
   focus(): { layerId: string; id: number; label: string } | null;
   mode(): string | null;
@@ -74,6 +77,8 @@ export async function createLab(options: LabOptions): Promise<Lab> {
   window.__lab = {
     log: () => registry.log.map((e) => ({ ...e })),
     inputCount: () => registry.inputCount(),
+    pressCount: () => registry.pressCount(),
+    ignored: () => registry.ignored.map((e) => ({ ...e })),
     announcements: () => announcer.history.map((a) => a.text),
     focus: () => {
       const f = session.focusFacts();

@@ -19,7 +19,13 @@ import {
 import { findBinding, inputToken, type Binding } from '../../src/input/profiles';
 import { MODE_IDS, createMode } from '../../src/modes';
 import { Session } from '../../src/session/session';
-import { settingsFromQuery } from '../../src/session/settings';
+import {
+  DEFAULT_SETTINGS,
+  SettingsStore,
+  settingsFromQuery,
+  settingsToQuery,
+  type Settings,
+} from '../../src/session/settings';
 import { loadStarter } from './helpers';
 
 const key = (k: string, extra: Partial<KeyboardEventInit> = {}) => ({
@@ -344,6 +350,59 @@ describe('input profiles', () => {
       screenOff: true,
     });
     expect(settingsFromQuery(new URLSearchParams('input=voice'))).toEqual({});
+  });
+
+  it('every setting goes to the URL and back; defaults stay out of it', () => {
+    const custom: Settings = {
+      profile: 'switch1',
+      verbosity: 'full',
+      screenOff: true,
+      order: 'snake',
+      motion: false,
+      jumpShare: 0.3,
+      scanMs: 900,
+      cursor: 'large',
+      pinned: ['where', 'describe'],
+      debounceMs: 250,
+      holdMs: 120,
+      longHoldMs: 1000,
+      longHoldCommand: 'mode.exit',
+      multiCount: 3,
+      multiWindowMs: 1200,
+      multiCommand: 'info.describe',
+    };
+    const query = settingsToQuery(custom);
+    expect(new SettingsStore(settingsFromQuery(query)).get()).toEqual(custom);
+    expect(settingsToQuery(DEFAULT_SETTINGS).toString()).toBe('input=keyboard&verbosity=standard');
+    // Other parameters are kept, and a setting back at its default is taken out.
+    const kept = settingsToQuery(
+      DEFAULT_SETTINGS,
+      new URLSearchParams('scenario=starter&order=snake&map=off'),
+    );
+    expect(kept.toString()).toBe('scenario=starter&map=off&input=keyboard&verbosity=standard');
+  });
+
+  it('settings are checked: out-of-range numbers are clamped, unknown choices dropped', () => {
+    const store = new SettingsStore(
+      settingsFromQuery(
+        new URLSearchParams('scan=5&jump=7&presses=1&order=spiral&longholddo=rm&debounce=abc'),
+      ),
+    );
+    expect(store.get()).toMatchObject({
+      scanMs: 400,
+      jumpShare: 1,
+      multiCount: 0,
+      order: 'reading',
+      longHoldCommand: 'menu.open',
+      debounceMs: 0,
+    });
+    // Input timing is all off by default.
+    expect(DEFAULT_SETTINGS).toMatchObject({
+      debounceMs: 0,
+      holdMs: 0,
+      longHoldMs: 0,
+      multiCount: 0,
+    });
   });
 });
 

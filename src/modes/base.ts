@@ -21,6 +21,7 @@ import {
 } from '../describe/phrases';
 import { EXIT_INPUT, SCAN_INPUT, findBinding, inputToken, type Binding } from '../input/profiles';
 import { Scanner } from '../input/scanner';
+import { PressInterpreter } from '../input/timing';
 import type { Settings } from '../session/settings';
 import type { Mode, ModeContext } from './types';
 
@@ -248,7 +249,10 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
   // The scan only runs while the map has focus, so it never acts behind the person's back.
   const onFocusOut = (event: FocusEvent): void => {
     const next = event.relatedTarget as Node | null;
-    if (!next || !host.contains(next)) scanner.suspend(true);
+    if (next && host.contains(next)) return;
+    scanner.suspend(true);
+    // A press in progress is dropped: its key up will never arrive here.
+    presses.reset();
   };
   const onFocusIn = (): void => scanner.suspend(false);
   host.addEventListener('focusout', onFocusOut);
@@ -258,30 +262,76 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
     host.removeEventListener('focusin', onFocusIn);
   });
 
-  const onKeyDown = (event: KeyboardEvent): void => {
+  /** Run what an input is bound to, as a plain press. */
+  const runBinding = (token: string): void => {
     const profile = settings.get().profile;
-    const token = inputToken(event, profile);
-    if (!token) return;
-    if (token === EXIT_INPUT) {
-      event.preventDefault();
-      registry.run('mode.exit', {}, { profile, input: token });
-      return;
-    }
     if (profile === 'switch1' && scanner.paused) {
       // While the scan is paused the one switch starts it again, and does nothing else.
-      event.preventDefault();
       registry.run('scan.toggle', {}, { profile, input: token });
       return;
     }
     const binding = findBinding(mode.bindings, profile, token, mode.context?.());
     if (!binding) return;
-    event.preventDefault();
     registry.run(binding.command, binding.args ?? {}, { profile, input: token });
     // After a press the next item gets its full time.
     if (profile === 'switch1') scanner.restart();
   };
+
+  // Press timing sits between the keys and the commands (docs/DESIGN.md section 11).
+  const presses = new PressInterpreter(
+    () => settings.get(),
+    (event) => {
+      const profile = settings.get().profile;
+      if (event.kind === 'press') {
+        runBinding(event.token);
+      } else if (event.kind === 'pattern') {
+        // The log says which pattern ran the command, and how many presses it took.
+        registry.run(
+          event.command,
+          {},
+          { profile, input: event.token, pattern: event.pattern, presses: event.presses },
+        );
+        if (profile === 'switch1') scanner.restart();
+      } else {
+        registry.noteIgnored({ profile, input: event.token }, event.reason);
+      }
+    },
+  );
+  undo.push(() => presses.reset());
+
+  /** True when the mode uses this input now, so the key is the mode's and not the page's. */
+  const isBound = (token: string): boolean => {
+    const profile = settings.get().profile;
+    return (
+      (profile === 'switch1' && scanner.paused) ||
+      findBinding(mode.bindings, profile, token, mode.context?.()) !== null
+    );
+  };
+
+  const onKeyDown = (event: KeyboardEvent): void => {
+    const profile = settings.get().profile;
+    const token = inputToken(event, profile);
+    if (!token) return;
+    if (token === EXIT_INPUT) {
+      // Escape always leaves, at once: it is never delayed or dropped by press timing.
+      event.preventDefault();
+      registry.run('mode.exit', {}, { profile, input: token });
+      return;
+    }
+    if (!isBound(token)) return;
+    event.preventDefault();
+    presses.down(token, event.repeat);
+  };
+  const onKeyUp = (event: KeyboardEvent): void => {
+    const token = inputToken(event, settings.get().profile);
+    if (token && token !== EXIT_INPUT) presses.up(token);
+  };
   host.addEventListener('keydown', onKeyDown);
-  undo.push(() => host.removeEventListener('keydown', onKeyDown));
+  host.addEventListener('keyup', onKeyUp);
+  undo.push(() => {
+    host.removeEventListener('keydown', onKeyDown);
+    host.removeEventListener('keyup', onKeyUp);
+  });
 
   undo.push(
     registry.onResult((entry) => {

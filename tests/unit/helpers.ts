@@ -35,6 +35,8 @@ export interface Harness {
   left: Mode[];
   /** Press a key on the host, as the current input profile would see it. */
   press(key: string, init?: KeyboardEventInit): KeyboardEvent;
+  /** Let a key go. */
+  release(key: string): void;
   lastSaid(): string;
   said(): string[];
   dispose(): void;
@@ -73,6 +75,9 @@ export async function makeHarness(settings: Partial<Settings> = {}): Promise<Har
       const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
       host.dispatchEvent(event);
       return event;
+    },
+    release(key) {
+      host.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true }));
     },
     lastSaid: () => announcer.history[announcer.history.length - 1]?.text ?? '',
     said: () => announcer.history.map((a) => a.text),
