@@ -17,6 +17,7 @@ import {
   type Settings,
   type Verbosity,
 } from '../session/settings';
+import { PROFILE_PARAM, profileUrl } from '../session/profiles';
 import { createLab } from './lab';
 import { detailsPanel, menuCard, menuHint, menuViewOf, saidCard, settingsSummary } from './widgets';
 
@@ -82,6 +83,22 @@ export async function renderStage(
   const status = h('p', { class: 'stage-status' }, 'Loading the data.');
   const menu = menuCard((id) => runMenuItem(id));
   const summary = settingsSummary();
+  // Naming a profile needs typing, so it sits here for keyboard and pointer users. Switch
+  // users save from the menu's Profiles page, which gives the profile the next free name.
+  const profileName = h('input', {
+    type: 'text',
+    id: 'stage-profile-name',
+    class: 'field',
+    maxlength: 40,
+    autocomplete: 'off',
+  });
+  const profileForm = h(
+    'form',
+    { class: 'profile-form', 'data-testid': 'profile-form' },
+    h('label', { for: 'stage-profile-name' }, 'Profile name'),
+    profileName,
+    h('button', { type: 'submit', class: 'button small' }, 'Save profile'),
+  );
   const details = detailsPanel();
   let runMenuItem: (id: string) => void = () => undefined;
 
@@ -122,7 +139,7 @@ export async function renderStage(
       'div',
       { class: 'stage-body' },
       h('section', { class: 'stage-main', 'aria-label': 'Map stage' }, host, said.card, status),
-      h('div', { class: 'stage-side' }, details.card, menu.card, summary.box),
+      h('div', { class: 'stage-side' }, details.card, menu.card, summary.box, profileForm),
     ),
   );
   root.replaceChildren(stage);
@@ -138,13 +155,22 @@ export async function renderStage(
     }
   });
 
-  let lab;
+  let lab: Awaited<ReturnType<typeof createLab>>;
   try {
     lab = await createLab({
       scenarioId,
       host,
       mapContainer: mapView,
       embedded: false,
+      modeId: mode.id,
+      profileName: params.get(PROFILE_PARAM),
+      // A profile saved in another mode opens that mode's stage with the profile's settings.
+      openProfile: (profile) => {
+        const target = profileUrl('', profile.mode, scenario.id, profile.settings, profile.name);
+        const query = new URLSearchParams(target.slice(target.indexOf('?') + 1));
+        if (params.get('map') === 'off') query.set('map', 'off');
+        location.assign(target.slice(0, target.indexOf('?') + 1) + query.toString());
+      },
       panel: details.panel,
       settings: initial,
       map: params.get('map') === 'off' ? 'off' : 'on',
@@ -181,7 +207,7 @@ export async function renderStage(
     summary.render([
       { term: 'Input', value: PROFILES.find((p) => p.id === settings.profile)!.label },
       { term: 'Speech', value: VERBOSITIES.find((v) => v.id === settings.verbosity)!.label },
-      { term: 'Profile', value: 'Not saved' },
+      { term: 'Profile', value: lab.profiles.summary() },
     ]);
     inputSelect.value = settings.profile;
     verbositySelect.value = settings.verbosity;
@@ -193,10 +219,19 @@ export async function renderStage(
     stage.classList.toggle('screen-off', settings.screenOff);
     document.documentElement.dataset.cursor = settings.cursor;
     const next = settingsToQuery(settings, new URLSearchParams(location.search));
+    // The address names the profile only while the settings are still the profile's.
+    if (lab.profiles.name && !lab.profiles.changed) next.set(PROFILE_PARAM, lab.profiles.name);
+    else next.delete(PROFILE_PARAM);
     history.replaceState(null, '', location.pathname + '?' + next.toString());
   };
   apply(ctx.settings.get());
   ctx.settings.subscribe(apply);
+  lab.profiles.onChange(() => apply(ctx.settings.get()));
+  profileForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    announcer.announce(lab.profiles.save(profileName.value));
+    profileName.value = '';
+  });
 
   inputSelect.addEventListener('change', () => {
     const profile = inputSelect.value as InputProfileId;

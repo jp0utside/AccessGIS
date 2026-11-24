@@ -71,6 +71,7 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
     host,
     mapContainer: mapView,
     embedded: true,
+    modeId: mode.id,
     panel: details.panel,
     settings: options.settings,
     map: options.map,

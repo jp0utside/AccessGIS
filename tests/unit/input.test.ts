@@ -10,9 +10,19 @@ import {
 } from '../../src/input/timing';
 import type { CommandArgs, CommandId } from '../../src/commands/types';
 import { nextOption } from '../../src/menu/menu';
+import { setUpProfiles } from '../../src/session/profile-menu';
+import {
+  PROFILES_KEY,
+  ProfileStore,
+  profileUrl,
+  sameSettings,
+  type Profile,
+} from '../../src/session/profiles';
 import {
   DEFAULT_SETTINGS,
   SUGGESTED_LONG_HOLD_MS,
+  SettingsStore,
+  settingsFromQuery,
   type Settings,
 } from '../../src/session/settings';
 import { inputToken } from '../../src/input/profiles';
@@ -939,5 +949,239 @@ describe('command menu', () => {
       vi.useRealTimers();
     }
     h = await makeHarness();
+  });
+});
+
+describe('settings profiles', () => {
+  const memory = (): Pick<Storage, 'getItem' | 'setItem'> & { data: Map<string, string> } => {
+    const data = new Map<string, string>();
+    return {
+      data,
+      getItem: (key) => data.get(key) ?? null,
+      setItem: (key, value) => void data.set(key, value),
+    };
+  };
+  const custom: Settings = {
+    ...DEFAULT_SETTINGS,
+    profile: 'switch1',
+    scanMs: 2000,
+    order: 'snake',
+    pinned: ['where'],
+    longHoldMs: 1000,
+    cursor: 'large',
+  };
+
+  it('saves, lists, replaces and removes named profiles', () => {
+    const storage = memory();
+    const store = new ProfileStore(
+      () => storage,
+      () => new Date('2026-11-23T12:00:00Z'),
+    );
+    expect(store.list()).toEqual([]);
+    expect(store.nextName()).toBe('Profile 1');
+    expect(store.save('  Commute  ', 'arrow-picker', custom)).toMatchObject({
+      name: 'Commute',
+      mode: 'arrow-picker',
+      savedAt: '2026-11-23T12:00:00.000Z',
+    });
+    store.save('Profile 1', 'reading-order', DEFAULT_SETTINGS);
+    expect(store.nextName()).toBe('Profile 2');
+    expect(store.list().map((p) => p.name)).toEqual(['Commute', 'Profile 1']);
+    // A profile holds every setting.
+    expect(store.get('Commute')!.settings).toEqual(custom);
+    // Saving under the same name replaces; the order of the list does not change.
+    store.save('Commute', 'reading-order', { ...custom, scanMs: 3000 });
+    expect(store.list().map((p) => p.name)).toEqual(['Commute', 'Profile 1']);
+    expect(store.get('Commute')).toMatchObject({
+      mode: 'reading-order',
+      settings: { scanMs: 3000 },
+    });
+    expect(store.remove('Commute')).toBe(true);
+    expect(store.remove('Commute')).toBe(false);
+    expect(store.save('   ', 'x', custom)).toBeNull();
+    expect(JSON.parse(storage.data.get(PROFILES_KEY)!)).toHaveLength(1);
+  });
+
+  it('never throws when storage is blocked, full, missing or holds rubbish', () => {
+    const blocked = new ProfileStore(() => {
+      throw new DOMException('denied', 'SecurityError');
+    });
+    expect(blocked.list()).toEqual([]);
+    expect(blocked.save('A', 'm', custom)).toBeNull();
+    expect(blocked.remove('A')).toBe(false);
+    expect(blocked.nextName()).toBe('Profile 1');
+
+    const full = new ProfileStore(() => ({
+      getItem: () => null,
+      setItem: () => {
+        throw new DOMException('full', 'QuotaExceededError');
+      },
+    }));
+    expect(full.save('A', 'm', custom)).toBeNull();
+    expect(new ProfileStore(() => null).save('A', 'm', custom)).toBeNull();
+
+    const storage = memory();
+    const store = new ProfileStore(() => storage);
+    storage.data.set(PROFILES_KEY, '{not json');
+    expect(store.list()).toEqual([]);
+    storage.data.set(PROFILES_KEY, '{"a":1}');
+    expect(store.list()).toEqual([]);
+    // Stored settings are checked like any other input, and bad entries are skipped.
+    storage.data.set(
+      PROFILES_KEY,
+      JSON.stringify([
+        { name: 'Odd', mode: 7, settings: { scanMs: 1, order: 'spiral', profile: 'switch2' } },
+        { name: '', settings: {} },
+        null,
+        { name: 'Odd', settings: {} },
+      ]),
+    );
+    expect(store.list()).toEqual([
+      {
+        name: 'Odd',
+        mode: '',
+        savedAt: '',
+        settings: { ...DEFAULT_SETTINGS, profile: 'switch2', scanMs: 400 },
+      },
+    ]);
+  });
+
+  it('a profile link carries every setting, the mode and the name', () => {
+    const url = new URL(
+      profileUrl('https://example.org', 'arrow-picker', 'starter', custom, 'My commute'),
+    );
+    expect(url.pathname).toBe('/modes/arrow-picker/stage');
+    expect(url.searchParams.get('scenario')).toBe('starter');
+    expect(url.searchParams.get('profile')).toBe('My commute');
+    expect(new SettingsStore(settingsFromQuery(url.searchParams)).get()).toEqual(custom);
+    expect(sameSettings(custom, { ...custom })).toBe(true);
+    expect(sameSettings(custom, { ...custom, scanMs: 2100 })).toBe(false);
+  });
+
+  /** A harness with the Profiles page, as the stage sets it up. */
+  const withProfiles = async (
+    options: { storage?: () => Pick<Storage, 'getItem' | 'setItem'> | null } = {},
+  ) => {
+    h = await makeHarness();
+    const storage = memory();
+    const opened: Profile[] = [];
+    const copied: string[] = [];
+    const store = new ProfileStore(options.storage ?? (() => storage));
+    const mode = createReadingOrderMode();
+    const session = setUpProfiles({
+      menu: h.ctx.menu,
+      store,
+      settings: h.ctx.settings,
+      modeId: () => mode.id,
+      modeLabel: (id) => (id === 'arrow-picker' ? 'Arrow picker' : 'Reading order'),
+      shareUrl: (name) =>
+        profileUrl('https://example.org', mode.id, 'starter', h.ctx.settings.get(), name),
+      copy: async (text) => {
+        copied.push(text);
+        return true;
+      },
+      openMode: (profile) => void opened.push(profile),
+    });
+    h.manager.enter(mode);
+    const select = (itemId: string) => h.ctx.registry.run('menu.select', { itemId });
+    return { store, session, opened, copied, select };
+  };
+
+  it('the Profiles page saves, switches, shares and deletes, all through menu commands', async () => {
+    const { store, session, opened, copied, select } = await withProfiles();
+    expect(session.summary()).toBe('Not saved');
+    h.press('m');
+    expect(h.ctx.menu.facts().items.map((i) => i.id)).toContain('profiles');
+    select('profiles');
+    expect(h.lastSaid()).toMatch(/^Profiles\. Back\. 1 of 3\.$/);
+    // Save: the profile gets the next free name, so no typing is needed.
+    h.ctx.settings.set({ verbosity: 'full', scanMs: 2000 });
+    select('profile-save');
+    expect(lastResult()).toMatchObject({ kind: 'menu', action: 'note' });
+    expect(h.lastSaid()).toBe('Saved as Profile 1.');
+    expect(store.get('Profile 1')).toMatchObject({
+      mode: 'reading-order',
+      settings: { verbosity: 'full', scanMs: 2000 },
+    });
+    expect(session.summary()).toBe('Profile 1');
+    // Changing a setting marks the profile as changed and offers to save the change.
+    h.ctx.settings.set({ verbosity: 'brief' });
+    expect(session.summary()).toBe('Profile 1, changed');
+    expect(h.ctx.menu.facts().items.find((i) => i.id === 'profile:Profile 1')).toMatchObject({
+      label: 'Use Profile 1',
+      value: 'In use, changed',
+    });
+    select('profile-update');
+    expect(store.get('Profile 1')!.settings.verbosity).toBe('brief');
+    expect(session.summary()).toBe('Profile 1');
+    // Switch: choosing a saved profile applies all its settings at once.
+    session.save('Quiet');
+    h.ctx.settings.set({ verbosity: 'standard', order: 'hilbert', pinned: ['help'] });
+    select('profile:Profile 1');
+    expect(h.lastSaid()).toBe('Profile Profile 1.');
+    expect(h.ctx.settings.get()).toMatchObject({
+      verbosity: 'brief',
+      order: 'reading',
+      pinned: [],
+    });
+    expect(session.summary()).toBe('Profile 1');
+    // A profile from another mode opens that mode instead.
+    store.save('Arrows', 'arrow-picker', { ...DEFAULT_SETTINGS, profile: 'switch2' });
+    select('profile:Arrows');
+    expect(opened.map((p) => p.name)).toEqual(['Arrows']);
+    expect(h.lastSaid()).toBe('Opening Arrows in Arrow picker.');
+    expect(h.ctx.settings.get().profile).toBe('keyboard');
+    // Share: the link names the mode, the settings and the profile.
+    select('profile-link');
+    expect(copied).toHaveLength(1);
+    expect(copied[0]).toContain('/modes/reading-order/stage?');
+    expect(copied[0]).toContain('verbosity=brief');
+    expect(copied[0]).toContain('profile=Profile+1');
+    // Delete, on its own page.
+    select('profile-delete');
+    expect(h.ctx.menu.facts().title).toBe('Delete a profile');
+    select('profile-delete:Profile 1');
+    expect(h.lastSaid()).toBe('Deleted Profile 1.');
+    expect(store.list().map((p) => p.name)).toEqual(['Quiet', 'Arrows']);
+    expect(session.summary()).toBe('Not saved');
+  });
+
+  it('falls back to the page address when the browser will not store profiles', async () => {
+    const { session, select } = await withProfiles({
+      storage: () => {
+        throw new DOMException('denied', 'SecurityError');
+      },
+    });
+    h.press('m');
+    select('profiles');
+    select('profile-save');
+    expect(h.lastSaid()).toBe(
+      'This browser did not save the profile. The address of this page holds these settings. ' +
+        'Copy the link to keep them.',
+    );
+    // The settings are still named for this visit, and the mode carries on.
+    expect(session.summary()).toBe('Profile 1');
+    expect(h.ctx.menu.facts().items.map((i) => i.id)).toEqual([
+      'back',
+      'profile-save',
+      'profile-link',
+    ]);
+    h.ctx.registry.run('menu.close');
+    h.press('ArrowRight');
+    expect(lastResult()).toMatchObject({ kind: 'cell' });
+  });
+
+  it('one switch can save and switch profiles', async () => {
+    const { store } = await withProfiles();
+    store.save('Slow', 'reading-order', { ...DEFAULT_SETTINGS, profile: 'switch1', scanMs: 3000 });
+    vi.useFakeTimers();
+    h.ctx.settings.set({ profile: 'switch1', scanMs: 1000 });
+    h.ctx.registry.run('menu.open', { page: 'profiles' });
+    const at = () => h.ctx.menu.facts().items[h.ctx.menu.facts().index]!.id;
+    for (let i = 0; i < 20 && at() !== 'profile:Slow'; i++) vi.advanceTimersByTime(1000);
+    expect(at()).toBe('profile:Slow');
+    h.press(' ');
+    expect(h.ctx.settings.get().scanMs).toBe(3000);
+    expect(lastEntry()).toMatchObject({ command: 'menu.select', source: { input: 'switch1' } });
   });
 });

@@ -9,9 +9,12 @@ import type { ScenarioData } from '../data/types';
 import { createLazySurface, type LazySurface } from '../map/lazy-surface';
 import { NullSurface, type MapSurface } from '../map/surface';
 import { MenuController } from '../menu/menu';
+import { createMode } from '../modes';
 import { ModeManager } from '../modes/manager';
 import { NULL_PANEL, type InfoPanel, type Mode, type ModeContext } from '../modes/types';
 import { Session } from '../session/session';
+import { setUpProfiles, type ProfileSession } from '../session/profile-menu';
+import { ProfileStore, profileUrl, type Profile } from '../session/profiles';
 import { SettingsStore, type Settings } from '../session/settings';
 
 export interface Lab {
@@ -20,6 +23,9 @@ export interface Lab {
   manager: ModeManager;
   announcer: Announcer;
   surface: MapSurface & Partial<Pick<LazySurface, 'state' | 'onState'>>;
+  profiles: ProfileSession;
+  /** The link to this stage setup, with the profile's name when one is in use. */
+  shareUrl(): string;
   destroy(): void;
 }
 
@@ -31,6 +37,12 @@ export interface LabOptions {
   /** The details panel beside the map. */
   panel?: InfoPanel;
   settings: Partial<Settings>;
+  /** The scenario and mode ids of this page, for profile links. */
+  modeId: string;
+  /** Open a profile that was saved in another mode (the stage does; an example page cannot). */
+  openProfile?(profile: Profile): void;
+  /** The profile named in the page address. */
+  profileName?: string | null;
   /** "off" skips the map (the query string "map=off"), for fast checks of the text side. */
   map?: 'on' | 'off';
   onLeave(mode: Mode): void;
@@ -78,6 +90,27 @@ export async function createLab(options: LabOptions): Promise<Lab> {
   };
   const manager = new ModeManager(ctx, { onLeave: options.onLeave });
 
+  const shareUrl = (name: string | null): string =>
+    profileUrl(location.origin, options.modeId, scenario.id, settings.get(), name);
+  const profiles = setUpProfiles({
+    menu,
+    store: new ProfileStore(() => window.localStorage),
+    settings,
+    modeId: () => options.modeId,
+    modeLabel: (id) => createMode(id)?.label ?? id,
+    shareUrl,
+    copy: async (text) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    openMode: options.openProfile,
+    initialName: options.profileName,
+  });
+
   window.__lab = {
     log: () => registry.log.map((e) => ({ ...e })),
     inputCount: () => registry.inputCount(),
@@ -98,6 +131,8 @@ export async function createLab(options: LabOptions): Promise<Lab> {
     manager,
     announcer,
     surface,
+    profiles,
+    shareUrl: () => shareUrl(profiles.name),
     destroy() {
       manager.exit();
       removeCore();
