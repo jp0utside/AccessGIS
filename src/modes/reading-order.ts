@@ -29,13 +29,14 @@ import {
   announceCore,
   commonKeyboardBindings,
   helpFromBindings,
+  levelKicker,
   menuBindings,
   renderCore,
   scanBindings,
   showFeature,
   startMode,
 } from './base';
-import type { Mode, ModeContext } from './types';
+import { startFeature, type Mode, type ModeContext } from './types';
 
 type Level = 'cells' | 'features';
 
@@ -60,7 +61,7 @@ const BINDINGS: Binding[] = [
   key('ArrowUp', 'features', 'focus.prev', 'Left or Up arrow', 'Previous place'),
   key('Enter', 'features', 'info.describe', 'Enter', 'Describe the place', { level: 'standard' }),
   key('Backspace', 'features', 'cell.exit', 'Backspace', 'Back to the cells'),
-  ...commonKeyboardBindings({ zoomKeys: true }),
+  ...commonKeyboardBindings({ zoomKeys: true, zones: true }),
   {
     profile: 'switch2',
     input: 'switch1',
@@ -273,6 +274,26 @@ export function createReadingOrderMode(): Mode {
         panelPlace(result.to);
         break;
       }
+      case 'level': {
+        // Up or down the hierarchy: another layer with its own cells. The focus is on a place
+        // of it, so this is feature browsing inside that place's cell.
+        cellId = '';
+        shownAt = null;
+        sync();
+        level = 'features';
+        cellId = place.get(result.to.id)?.cell ?? cellId;
+        surface.clear();
+        surface.setFocusLayer(result.layerId);
+        showCell(cellFacts(), result.to.point);
+        surface.highlight(result.to);
+        showFeature(
+          ctx!,
+          result.to,
+          levelKicker(result),
+          describeFacts(ctx!.session, result.to.id, 'standard'),
+        );
+        break;
+      }
       case 'layerChanged':
         // A new layer has its own cells: start again at the first one.
         cellId = '';
@@ -320,6 +341,8 @@ export function createReadingOrderMode(): Mode {
       'cell.exit',
       'focus.next',
       'focus.prev',
+      'focus.parent',
+      'focus.child',
       'view.zoom',
       'view.fitFocus',
     ],
@@ -402,10 +425,40 @@ export function createReadingOrderMode(): Mode {
         c.announcer.announce('Reading order. This layer is empty.');
         return;
       }
+      const { verbosity, order } = c.settings.get();
+      const start = startFeature(c);
+      if (start !== null) {
+        // Start on a given place: inside its cell, at the feature level.
+        level = 'features';
+        cellId = place.get(start)!.cell;
+        c.session.setFocus(start, false);
+        const feature = c.session.facts(start);
+        const at = cellFacts();
+        showCell(at, feature.point);
+        c.surface.highlight(feature);
+        panelPlace(feature);
+        const ids = seq().order;
+        const here = movedText(
+          {
+            kind: 'moved',
+            command: 'focus.jumpTo',
+            via: 'jump',
+            from: null,
+            to: feature,
+            position: { index: ids.indexOf(start) + 1, total: ids.length },
+          },
+          verbosity,
+        );
+        c.announcer.announce(
+          verbosity === 'brief'
+            ? here
+            : 'Reading order. Starting at ' + here + ' ' + cellText(at, noun, verbosity),
+        );
+        return;
+      }
       const cell = cellFacts();
       showCell(cell);
       panelCell(cell);
-      const { verbosity, order } = c.settings.get();
       c.announcer.announce(
         verbosity === 'brief'
           ? cellText(cell, noun, verbosity)

@@ -1,0 +1,92 @@
+{
+  "id": "block-groups",
+  "name": "Census Block Groups",
+  "sourceUrl": "https://services.arcgis.com/yq3FgOI44hYHAFVZ/arcgis/rest/services/Census_Block_Groups/FeatureServer/0",
+  "attribution": "County of San Mateo",
+  "snapshotDate": "2026-11-24",
+  "exportPath": "geojson",
+  "geometry": "polygon",
+  "geometryTypes": [
+    "Polygon"
+  ],
+  "featureCount": 499,
+  "serviceCount": 499,
+  "objectIdField": "OBJECTID",
+  "fields": [
+    {
+      "name": "OBJECTID",
+      "type": "esriFieldTypeOID",
+      "alias": "OBJECTID"
+    },
+    {
+      "name": "STATEFP",
+      "type": "esriFieldTypeString",
+      "alias": "STATEFP"
+    },
+    {
+      "name": "COUNTYFP",
+      "type": "esriFieldTypeString",
+      "alias": "COUNTYFP"
+    },
+    {
+      "name": "TRACTCE",
+      "type": "esriFieldTypeString",
+      "alias": "TRACTCE"
+    },
+    {
+      "name": "BLKGRPCE",
+      "type": "esriFieldTypeString",
+      "alias": "BLKGRPCE"
+    },
+    {
+      "name": "GEOID",
+      "type": "esriFieldTypeString",
+      "alias": "GEOID"
+    },
+    {
+      "name": "NAMELSAD",
+      "type": "esriFieldTypeString",
+      "alias": "NAMELSAD"
+    },
+    {
+      "name": "MTFCC",
+      "type": "esriFieldTypeString",
+      "alias": "MTFCC"
+    },
+    {
+      "name": "FUNCSTAT",
+      "type": "esriFieldTypeString",
+      "alias": "FUNCSTAT"
+    },
+    {
+      "name": "ALAND",
+      "type": "esriFieldTypeDouble",
+      "alias": "ALAND"
+    },
+    {
+      "name": "AWATER",
+      "type": "esriFieldTypeDouble",
+      "alias": "AWATER"
+    },
+    {
+      "name": "INTPTLAT",
+      "type": "esriFieldTypeString",
+      "alias": "INTPTLAT"
+    },
+    {
+      "name": "INTPTLON",
+      "type": "esriFieldTypeString",
+      "alias": "INTPTLON"
+    },
+    {
+      "name": "Shape__Area",
+      "type": "esriFieldTypeDouble",
+      "alias": "Shape__Area"
+    },
+    {
+      "name": "Shape__Length",
+      "type": "esriFieldTypeDouble",
+      "alias": "Shape__Length"
+    }
+  ]
+}

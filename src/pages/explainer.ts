@@ -1,6 +1,6 @@
 // "/modes/<mode-id>?scenario=<id>": what a mode is, its keys, and the way into the stage.
 
-import { scenarioDef } from '../data/catalog';
+import { SCENARIOS, scenarioDef } from '../data/catalog';
 import type { InputProfileId } from '../commands/types';
 import { PROFILES } from '../input/profiles';
 import type { Mode } from '../modes/types';
@@ -21,7 +21,11 @@ function keyTable(mode: Mode, profile: InputProfileId): HTMLElement {
     if (rows.some((r) => r.key === b.keyLabel && r.does === b.does && r.when === when)) continue;
     rows.push({ key: b.keyLabel, does: b.does, when });
   }
-  rows.push({ key: 'Escape', does: 'Leave the map', when: 'Always' });
+  // Escape closes one thing at a time, so what it does depends on what is open.
+  rows.push(
+    { key: 'Escape', does: 'Go back one page, or close the menu', when: CONTEXT_LABEL.menu! },
+    { key: 'Escape', does: 'Leave the map', when: 'When the menu is closed' },
+  );
   const label = PROFILES.find((p) => p.id === profile)!.label;
   return h(
     'table',
@@ -87,7 +91,8 @@ export function renderExplainer(root: HTMLElement, mode: Mode, scenarioId: strin
     h(
       'p',
       {},
-      'The test stage fills the screen. Press Escape at any time to come back to this page. ',
+      'The test stage fills the screen. Escape brings you back to this page; if the command ' +
+        'menu is open, Escape closes that first. ',
       'You can also ',
       h('a', { href: exampleUrl(mode.id) }, 'try this mode on an example page'),
       ', where the map sits among other content.',
@@ -108,7 +113,25 @@ export function renderExplainer(root: HTMLElement, mode: Mode, scenarioId: strin
     ...PROFILES.map((p) => keyTable(mode, p.id)),
     h('h2', {}, 'Commands this mode uses'),
     h('p', {}, h('code', {}, mode.commands.join(', '))),
-    h('h2', {}, 'Scenario'),
-    h('p', {}, scenario.label + '.'),
+    h('h2', {}, 'Scenarios'),
+    h(
+      'p',
+      {},
+      'A scenario is a fixed set of layers. This page and its test stage use the scenario ',
+      'marked as current.',
+    ),
+    h(
+      'ul',
+      { 'data-testid': 'scenarios' },
+      SCENARIOS.map((s) =>
+        h(
+          'li',
+          {},
+          s.id === scenario.id
+            ? h('strong', {}, s.label + ' (current)')
+            : h('a', { href: modeUrl(mode.id, s.id) }, s.label),
+        ),
+      ),
+    ),
   );
 }

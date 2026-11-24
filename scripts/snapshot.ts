@@ -35,6 +35,8 @@ interface LayerReport {
   count: number;
   serviceCount: number | null;
   expectedCount: number;
+  /** Requests made: more than one when the layer is over the service's record limit. */
+  pages: number;
   notes: string[];
 }
 
@@ -54,12 +56,23 @@ function queryUrl(layer: LayerDef, params: Record<string, string>): string {
   return `${layer.url}/query?${q.toString()}`;
 }
 
-async function fetchGeoJSON(layer: LayerDef, oidField: string): Promise<GeoJSONFeature[]> {
+interface Paging {
+  /** How many requests it took. */
+  pages: number;
+}
+
+async function fetchGeoJSON(
+  layer: LayerDef,
+  oidField: string,
+  outFields: string,
+  paging: Paging,
+): Promise<GeoJSONFeature[]> {
   const features: GeoJSONFeature[] = [];
   for (let offset = 0; ; offset += PAGE_SIZE) {
+    paging.pages++;
     const page = await getJSON(
       queryUrl(layer, {
-        outFields: '*',
+        outFields,
         outSR: '4326',
         f: 'geojson',
         orderByFields: oidField,
@@ -78,12 +91,18 @@ async function fetchGeoJSON(layer: LayerDef, oidField: string): Promise<GeoJSONF
   return features;
 }
 
-async function fetchEsriJSON(layer: LayerDef, oidField: string): Promise<GeoJSONFeature[]> {
+async function fetchEsriJSON(
+  layer: LayerDef,
+  oidField: string,
+  outFields: string,
+  paging: Paging,
+): Promise<GeoJSONFeature[]> {
   const features: GeoJSONFeature[] = [];
   for (let offset = 0; ; offset += PAGE_SIZE) {
+    paging.pages++;
     const page = (await getJSON(
       queryUrl(layer, {
-        outFields: '*',
+        outFields,
         outSR: '4326',
         f: 'json',
         orderByFields: oidField,
@@ -124,6 +143,7 @@ async function snapshotLayer(layer: LayerDef, snapshotDate: string): Promise<Lay
     count: 0,
     serviceCount: null,
     expectedCount: layer.expectedCount,
+    pages: 0,
     notes,
   };
 
@@ -142,14 +162,23 @@ async function snapshotLayer(layer: LayerDef, snapshotDate: string): Promise<Lay
     info.fields?.find((f: any) => f.type === 'esriFieldTypeOID')?.name ??
     'OBJECTID';
 
+  // Fields the catalog says to leave out are never asked for, so they reach no file.
+  const omit = new Set(layer.omitFields ?? []);
+  const unknown = [...omit].filter((name) => !info.fields?.some((f: any) => f.name === name));
+  if (unknown.length) notes.push(`omitFields not in the service: ${unknown.join(', ')}`);
+  const kept: any[] = (info.fields ?? []).filter((f: any) => !omit.has(f.name));
+  const outFields = omit.size ? kept.map((f) => f.name).join(',') : '*';
+
   let features: GeoJSONFeature[];
+  let paging: Paging = { pages: 0 };
   try {
-    features = await fetchGeoJSON(layer, oidField);
+    features = await fetchGeoJSON(layer, oidField, outFields, paging);
     report.exportPath = 'geojson';
   } catch (err) {
     notes.push(`GeoJSON export failed: ${(err as Error).message}`);
     try {
-      features = await fetchEsriJSON(layer, oidField);
+      paging = { pages: 0 };
+      features = await fetchEsriJSON(layer, oidField, outFields, paging);
       report.exportPath = 'esri-json';
     } catch (err2) {
       notes.push(`Esri JSON export failed: ${(err2 as Error).message}`);
@@ -157,6 +186,13 @@ async function snapshotLayer(layer: LayerDef, snapshotDate: string): Promise<Lay
     }
   }
 
+  report.pages = paging.pages;
+  // Belt and braces: a field that was left out must not be in any feature.
+  for (const f of features) {
+    for (const name of omit) {
+      if (f.properties && name in f.properties) delete f.properties[name];
+    }
+  }
   try {
     normalize(features, oidField, notes);
   } catch (err) {
@@ -178,7 +214,7 @@ async function snapshotLayer(layer: LayerDef, snapshotDate: string): Promise<Lay
     notes.push(`Unexpected geometry types: ${geometryTypes.join(', ')}`);
   }
 
-  const fields: FieldInfo[] = (info.fields ?? []).map((f: any) => ({
+  const fields: FieldInfo[] = kept.map((f: any) => ({
     name: f.name,
     type: f.type,
     alias: f.alias,
@@ -206,6 +242,10 @@ async function snapshotLayer(layer: LayerDef, snapshotDate: string): Promise<Lay
         serviceCount: report.serviceCount,
         objectIdField: oidField,
         fields,
+        // What one request to the service returns at most, and how many requests this took.
+        maxRecordCount: typeof info.maxRecordCount === 'number' ? info.maxRecordCount : null,
+        pages: paging.pages,
+        ...(omit.size ? { omittedFields: [...omit] } : {}),
       },
       null,
       2,
@@ -237,7 +277,7 @@ async function main(): Promise<void> {
   for (const r of reports) {
     const status = r.ok ? 'ok  ' : 'FAIL';
     console.log(
-      `${status} ${r.id.padEnd(22)} path=${r.exportPath.padEnd(9)} snapshot=${r.count} service=${r.serviceCount ?? '?'} expected=${r.expectedCount}`,
+      `${status} ${r.id.padEnd(22)} path=${r.exportPath.padEnd(9)} snapshot=${r.count} service=${r.serviceCount ?? '?'} expected=${r.expectedCount} requests=${r.pages}`,
     );
     for (const n of r.notes) console.log(`       - ${n}`);
   }

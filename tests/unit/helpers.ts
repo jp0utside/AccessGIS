@@ -11,7 +11,7 @@ import type { ScenarioData } from '../../src/data/types';
 import { RecordingSurface } from '../../src/map/surface';
 import { MenuController } from '../../src/menu/menu';
 import { ModeManager } from '../../src/modes/manager';
-import type { Mode, ModeContext, PanelContent } from '../../src/modes/types';
+import type { ListContent, Mode, ModeContext, PanelContent } from '../../src/modes/types';
 import { Session } from '../../src/session/session';
 import { SettingsStore, type Settings } from '../../src/session/settings';
 
@@ -31,6 +31,8 @@ export interface Harness {
   surface: RecordingSurface;
   /** What the details panel was last asked to show. */
   panel: { content: PanelContent | null };
+  /** What the list beside the map was last asked to show (the list mode). */
+  list: { content: ListContent | null; current: number | null; view: string | null };
   manager: ModeManager;
   host: HTMLElement;
   left: Mode[];
@@ -43,16 +45,38 @@ export interface Harness {
   dispose(): void;
 }
 
-export async function makeHarness(settings: Partial<Settings> = {}): Promise<Harness> {
-  const scenario = await loadStarter();
+export interface HarnessOptions {
+  /** The scenario to load. The starter scenario by default. */
+  scenario?: string;
+  /** The layer the focus moves through at the start. */
+  layer?: string;
+  /** Start the mode at this feature (ModeContext.start). */
+  start?: number;
+}
+
+const scenarios = new Map<string, Promise<ScenarioData>>();
+export function loadTestScenario(id: string): Promise<ScenarioData> {
+  if (id === 'starter') return loadStarter();
+  let loading = scenarios.get(id);
+  if (!loading) scenarios.set(id, (loading = loadScenario(id, readFromDisk)));
+  return loading;
+}
+
+export async function makeHarness(
+  settings: Partial<Settings> = {},
+  options: HarnessOptions = {},
+): Promise<Harness> {
+  const scenario = await loadTestScenario(options.scenario ?? 'starter');
   const host = document.createElement('div');
   document.body.append(host);
   const registry = new CommandRegistry();
   const session = new Session(scenario);
+  if (options.layer) session.setLayer(options.layer);
   const announcer = new Announcer();
   const surface = new RecordingSurface();
   const removeCore = registerCoreCommands(registry, session);
   const panel: Harness['panel'] = { content: null };
+  const list: Harness['list'] = { content: null, current: null, view: null };
   const store = new SettingsStore(settings);
   const menu = new MenuController({ session, settings: store, registry, embedded: false });
   const ctx: ModeContext = {
@@ -62,9 +86,15 @@ export async function makeHarness(settings: Partial<Settings> = {}): Promise<Har
     surface,
     menu,
     panel: { show: (content) => void (panel.content = content) },
+    list: {
+      show: (content) => void (list.content = content),
+      setCurrent: (id) => void (list.current = id),
+      setView: (view) => void (list.view = view),
+    },
     settings: store,
     host,
     embedded: false,
+    start: options.start ?? null,
   };
   const left: Mode[] = [];
   const manager = new ModeManager(ctx, { onLeave: (m) => left.push(m) });
@@ -72,6 +102,7 @@ export async function makeHarness(settings: Partial<Settings> = {}): Promise<Har
     ctx,
     surface,
     panel,
+    list,
     manager,
     host,
     left,
@@ -159,6 +190,8 @@ export async function expectCleanTeardown(make: () => Mode): Promise<void> {
   for (const el of h.ctx.announcer.elements) expect(el.textContent).toBe('');
   // The details panel is empty again, and the command menu is closed.
   expect(h.panel.content).toBeNull();
+  // The list beside the map is empty, and the page shows the map as usual.
+  expect(h.list).toEqual({ content: null, current: null, view: null });
   expect(h.ctx.menu.isOpen).toBe(false);
   // The host is as it was, and nothing was left in the page.
   expect(h.host.getAttributeNames().sort().join(',')).toBe(attrsBefore);

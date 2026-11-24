@@ -157,6 +157,109 @@ test.describe('test stage', () => {
     await expect(page).toHaveURL(/\/modes\/arrow-picker\?scenario=starter$/);
   });
 
+  test('Escape closes one thing at a time: settings, then the menu, then the stage', async ({
+    page,
+  }) => {
+    await openStage(page, 'reading-order');
+    const menu = page.getByTestId('menu');
+    await page.keyboard.press('m');
+    await menu.getByRole('button', { name: 'Settings' }).click();
+    await expect(menu.getByRole('heading')).toHaveText('Settings');
+    // From the map: back to the menu, then the menu closes, and the stage is still there.
+    await page.getByTestId('map-host').focus();
+    await page.keyboard.press('Escape');
+    await expect(menu.getByRole('heading')).toHaveText('Command menu');
+    await expect(menu).toHaveAttribute('data-open', 'true');
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveAttribute('data-open', 'false');
+    await expect(page.getByTestId('caption')).toHaveText('Menu closed.');
+    await expect(page).toHaveURL(/\/stage\?/);
+    await expect(page.getByTestId('map-host')).toHaveAttribute('role', 'application');
+    // The same from the stage controls and from a row of the menu card.
+    await page.keyboard.press('s');
+    await expect(menu).toHaveAttribute('data-open', 'true');
+    await page.getByLabel('Verbosity').focus();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveAttribute('data-open', 'false');
+    await expect(page).toHaveURL(/\/stage\?/);
+    await page.getByTestId('map-host').focus();
+    await page.keyboard.press('m');
+    await menu.getByRole('button', { name: 'Help' }).focus();
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveAttribute('data-open', 'false');
+    await expect(page).toHaveURL(/\/stage\?/);
+    // Every Escape was logged as the command it ran.
+    const escapes = (await probe.log(page)).filter((e) => e.source?.input === 'Escape');
+    expect(escapes.map((e) => e.command)).toEqual([
+      'menu.select',
+      'menu.close',
+      'menu.close',
+      'menu.close',
+    ]);
+    // With nothing open, Escape leaves.
+    await page.keyboard.press('Escape');
+    await expect(page).toHaveURL(/\/modes\/reading-order\?scenario=starter$/);
+  });
+
+  test('the explainer key tables say what Escape does in each place', async ({ page }) => {
+    await page.goto('/modes/arrow-picker?scenario=starter');
+    for (const table of await page.getByRole('table').all()) {
+      const rows = table.getByRole('row').filter({ hasText: 'Escape' });
+      await expect(rows).toHaveText([
+        'EscapeGo back one page, or close the menuIn the command menu',
+        'EscapeLeave the mapWhen the menu is closed',
+      ]);
+    }
+  });
+
+  test('a stage can start at a given feature of a given layer', async ({ page }) => {
+    await mockCountyService(page);
+    const query = { layer: 'libraries', start: '6' };
+    await openStage(page, 'reading-order', { query });
+    expect(await probe.focus(page)).toMatchObject({ layerId: 'libraries', id: 6 });
+    await expect(page.getByTestId('caption')).toContainText('Starting at Belmont Library');
+    await openStage(page, 'arrow-picker', { query });
+    expect(await probe.focus(page)).toMatchObject({ label: 'Belmont Library' });
+    await expect(page.getByTestId('panel')).toContainText('Belmont Library');
+    // Another mode chosen on the stage starts at the same feature.
+    await page.getByTestId('mode-selector').getByRole('button', { name: 'Focus region' }).click();
+    await expect(page).toHaveURL(/\/modes\/focus-region\/stage\?.*start=6/);
+    await expect(page.getByTestId('stage')).toHaveAttribute('data-ready', 'true');
+    await expect(page.getByTestId('caption')).toContainText('centered on Belmont Library');
+    // The region is on Belmont: listing what is inside finds it without a move.
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('caption')).toContainText('Belmont Library');
+    // A layer alone changes the focus layer.
+    await openStage(page, 'arrow-picker', { query: { layer: 'cities', start: '27' } });
+    expect(await probe.focus(page)).toMatchObject({ layerId: 'cities', label: 'Belmont' });
+  });
+
+  test('two switches: a place with many arrows is scanned by direction first', async ({ page }) => {
+    await openStage(page, 'arrow-picker', {
+      input: 'switch2',
+      query: { layer: 'cities', start: '55' },
+    });
+    await expect(page.getByTestId('panel')).toContainText('Arrows25');
+    await page.keyboard.press('Space');
+    await expect(page.getByTestId('caption')).toHaveText('North, 8 places. Direction 1 of 6.');
+    await expect(page.getByTestId('panel')).toContainText('Direction 1 of 6');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('caption')).toHaveText(/Arrow 1 of 8 to the north\.$/);
+    await page.keyboard.press('Enter');
+    expect((await probe.lastResult(page))?.kind).toBe('moved');
+    expect(await probe.inputCount(page)).toBe(3);
+    // The setting is in the menu and in the address.
+    await page.getByTestId('menu').getByRole('button', { name: 'Settings' }).click();
+    await page
+      .getByTestId('menu')
+      .getByRole('button', { name: 'Arrows in two steps, by direction' })
+      .click();
+    await expect(page).toHaveURL(/group=12/);
+    await expect(page.getByTestId('caption')).toHaveText(
+      'Arrows in two steps, by direction: Over 12 arrows.',
+    );
+  });
+
   test('typing in the controls does not drive the map', async ({ page }) => {
     await openStage(page, 'arrow-picker');
     await page.getByLabel('Screen off').focus();
@@ -450,6 +553,8 @@ test.describe('command menu', () => {
       'Where am I',
       'What is around',
       'Inside which zones',
+      'Go up to the zone this is in',
+      'Go inside this zone',
       'Change layerLibraries',
       'Settings',
       'Profiles',
@@ -718,7 +823,15 @@ test.describe('embedded map on the example page', () => {
         await page.keyboard.press('ArrowRight');
         expect(await probe.inputCount(page)).toBe(1);
 
-        // Escape comes out: bindings gone, focus still on the map, role back.
+        // With the command menu open, Escape closes the menu and stays in the map.
+        await page.keyboard.press('m');
+        await expect(page.getByTestId('menu')).toHaveAttribute('data-open', 'true');
+        await page.keyboard.press('Escape');
+        await expect(page.getByTestId('menu')).toHaveAttribute('data-open', 'false');
+        expect(await probe.mode(page)).toBe(mode);
+        await expect(embed).toHaveAttribute('data-active', 'true');
+
+        // Escape on the bare map comes out: bindings gone, focus still on the map, role back.
         await page.keyboard.press('Escape');
         expect(await probe.mode(page)).toBeNull();
         await expect(embed).toHaveAttribute('data-active', 'false');

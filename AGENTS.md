@@ -24,8 +24,8 @@ Read `docs/DESIGN.md` before changing architecture. Read `docs/DATA.md` before t
 2. **Modes follow the mode contract.** Each mode implements the `Mode` interface in `src/modes/types.ts`: it sets up its bindings, announcements and focus handling on `enter`, and removes all of them on `exit`. A test must confirm that no listeners, live regions or focus traps remain after `exit`.
 3. **GIS computes facts; text only phrases them.** Distances, directions, containment and names come from data or the decoration files. Announcement templates and any generated text may only use facts passed in. Never compute a spatial fact inside a description function.
 4. **No spatial work at run time if it can be precomputed.** Modes read the decoration files in `public/data/<layer>/`. Run-time spatial queries are allowed only for the focus region baseline and for layers marked too large to decorate.
-5. **One route per mode.** Each mode has its own URL (`/modes/<mode-id>?scenario=<id>`) and loads with a clean state. The test stage is full screen, hides all other page content, and Escape always leaves it.
-6. **Embedded variant.** Every mode must also run inside an embedded map on an example page: no key capture until the user enters the map, Enter to enter, Escape to leave, and a skip link past it.
+5. **One route per mode.** Each mode has its own URL (`/modes/<mode-id>?scenario=<id>`) and loads with a clean state. The test stage is full screen, hides all other page content, and Escape always leaves it: Escape closes the innermost open thing first (a settings page, then the command menu), and Escape on the bare stage leaves.
+6. **Embedded variant.** Every mode must also run inside an embedded map on an example page: no key capture until the user enters the map, Enter to enter, Escape to leave (after closing the command menu, if it is open), and a skip link past it.
 
 ## Accessibility rules (the site must practice what it argues)
 

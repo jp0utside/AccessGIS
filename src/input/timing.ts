@@ -31,7 +31,12 @@ export type PressEvent =
       presses: number;
     }
   /** A physical press that was dropped on purpose. */
-  | { kind: 'ignored'; token: string; reason: IgnoredReason };
+  | { kind: 'ignored'; token: string; reason: IgnoredReason }
+  /**
+   * A press is being held back until the multi-press window closes. Anything timed that the
+   * press would act on (the auto-scan) must stand still until it is settled.
+   */
+  | { kind: 'waiting'; token: string };
 
 interface Held {
   downAt: number;
@@ -50,8 +55,14 @@ export class PressInterpreter {
   private readonly dropped = new Set<string>();
   /** When the last accepted press of each input ended. */
   private readonly lastEnd = new Map<string, number>();
-  /** Times of recent accepted presses of each input, for the multi-press pattern. */
-  private readonly recent = new Map<string, number[]>();
+  /**
+   * Presses of each input that are held back while a multi-press pattern could still complete:
+   * how many, and the timer that ends the window.
+   */
+  private readonly series = new Map<
+    string,
+    { count: number; timer: ReturnType<typeof setTimeout> }
+  >();
 
   constructor(
     private readonly timing: () => TimingSettings,
@@ -120,27 +131,50 @@ export class PressInterpreter {
     for (const state of this.held.values()) if (state.timer !== null) clearTimeout(state.timer);
     this.held.clear();
     this.dropped.clear();
-    this.recent.clear();
+    for (const run of this.series.values()) clearTimeout(run.timer);
+    this.series.clear();
+  }
+
+  /** True while presses are held back, waiting for the multi-press window to close. */
+  get waiting(): boolean {
+    return this.series.size > 0;
   }
 
   private accept(token: string, t: TimingSettings, now: number): void {
     this.lastEnd.set(token, now);
-    if (t.multiCount >= 2) {
-      const times = (this.recent.get(token) ?? []).filter((at) => now - at <= t.multiWindowMs);
-      times.push(now);
-      if (times.length >= t.multiCount) {
-        this.recent.delete(token);
-        this.emit({
-          kind: 'pattern',
-          token,
-          pattern: 'multi-press',
-          command: t.multiCommand,
-          presses: t.multiCount,
-        });
-        return;
-      }
-      this.recent.set(token, times);
+    if (t.multiCount < 2) {
+      this.emit({ kind: 'press', token });
+      return;
     }
-    this.emit({ kind: 'press', token });
+    // A multi-press pattern is on, so a press cannot act yet: more may follow. The window
+    // opens at the first press. If the pattern completes inside it, only the pattern's
+    // command runs. If the window closes first, the presses that were held back act then,
+    // in the order they were made.
+    let run = this.series.get(token);
+    if (!run) {
+      run = {
+        count: 0,
+        timer: setTimeout(() => {
+          const ended = this.series.get(token);
+          this.series.delete(token);
+          for (let i = 0; i < (ended?.count ?? 0); i++) this.emit({ kind: 'press', token });
+        }, t.multiWindowMs),
+      };
+      this.series.set(token, run);
+    }
+    run.count++;
+    if (run.count >= t.multiCount) {
+      clearTimeout(run.timer);
+      this.series.delete(token);
+      this.emit({
+        kind: 'pattern',
+        token,
+        pattern: 'multi-press',
+        command: t.multiCommand,
+        presses: run.count,
+      });
+      return;
+    }
+    this.emit({ kind: 'waiting', token });
   }
 }

@@ -56,6 +56,12 @@ export const EXTENSION_COMMANDS = [
   'region.open',
   'region.scan',
   'region.act',
+  // list
+  'list.nextGroup',
+  'list.prevGroup',
+  'list.first',
+  'list.last',
+  'list.view',
 ] as const;
 
 export type CoreCommandId = (typeof CORE_COMMANDS)[number];
@@ -133,6 +139,12 @@ export interface MenuFacts {
   index: number;
 }
 
+/**
+ * A group of arrows in two-step scanning: a compass direction, or "here" for places at the
+ * very spot of the focused one, which have no direction.
+ */
+export type ArrowGroupKey = Direction8 | 'here';
+
 export type BlockedReason =
   | 'not-available'
   | 'empty'
@@ -152,7 +164,14 @@ export type BlockedReason =
   | 'bad-arguments'
   | 'menu-closed'
   | 'not-scanning'
-  | 'cannot-pin';
+  | 'cannot-pin'
+  // Zone navigation (focus.parent, focus.child).
+  | 'no-parent-layer'
+  | 'no-parent'
+  | 'no-child-layer'
+  | 'no-children'
+  // The list mode.
+  | 'no-groups';
 
 interface Base {
   command: CommandId;
@@ -179,7 +198,35 @@ export type CommandResult =
       /** How many ways lead on from the new place (arrows in the arrow picker). */
       choices?: number;
     })
-  | (Base & { kind: 'blocked'; reason: BlockedReason; direction?: Direction8 })
+  | (Base & {
+      kind: 'blocked';
+      reason: BlockedReason;
+      direction?: Direction8;
+      /** The place the command was about, when the text should name it. */
+      about?: string;
+      /** The kind of thing that was missing, when the text should name it. */
+      noun?: Noun;
+    })
+  | (Base & {
+      // focus.parent and focus.child: the focus moved to another layer of the hierarchy.
+      kind: 'level';
+      direction: 'up' | 'down';
+      from: FeatureFacts;
+      to: FeatureFacts;
+      layerId: string;
+      layerName: string;
+      noun: Noun;
+      /** Where `to` is among its siblings, or in its whole layer when it has no parent. */
+      position: { index: number; total: number };
+      /** The zone `to` and its siblings are in, or null at the top level. */
+      within: FeatureFacts | null;
+      /** What is inside `to`, per child layer that has something. */
+      inside: { layerId: string; noun: Noun; count: number }[];
+      /** focus.child only: what else is inside the zone that was left, in other layers. */
+      also: { layerId: string; noun: Noun; count: number }[];
+      /** How many ways lead on from the new place (arrows in the arrow picker). */
+      choices?: number;
+    })
   | (Base & { kind: 'described'; feature: FeatureFacts; level: DescribeLevel; attributes: Fact[] })
   | (Base & {
       kind: 'where';
@@ -224,6 +271,22 @@ export type CommandResult =
       bearingDeg: number;
       index: number;
       total: number;
+      /**
+       * Set in two-step scanning: the arrow is one of the arrows of this compass group, and
+       * index and total count inside the group.
+       */
+      group?: ArrowGroupKey;
+    })
+  | (Base & {
+      // Two-step arrow scanning, step 1: a compass direction that has arrows.
+      kind: 'arrowGroup';
+      direction: ArrowGroupKey;
+      /** How many arrows point this way. */
+      count: number;
+      /** The places they lead to, clockwise. */
+      names: string[];
+      index: number;
+      total: number;
     })
   | (Base & {
       kind: 'region';
@@ -238,6 +301,8 @@ export type CommandResult =
       kind: 'regionListed';
       count: number;
       exceededLimit: boolean;
+      /** How many are in the region in all, when the list was cut short and that is known. */
+      total?: number | null;
       noun: Noun;
       /** Listed features that are also in the snapshot, so they can be stepped through. */
       features: FeatureFacts[];
@@ -267,7 +332,9 @@ export type CommandResult =
       /** Extra text for the action, already phrased by the menu from its own facts. */
       note?: string;
     })
-  | (Base & { kind: 'scan'; action: 'paused' | 'resumed' | 'speed'; scanMs: number });
+  | (Base & { kind: 'scan'; action: 'paused' | 'resumed' | 'speed'; scanMs: number })
+  // The list mode: what is shown changed (the list, the map, or both).
+  | (Base & { kind: 'listView'; view: 'both' | 'list' | 'map'; focus: FeatureFacts | null });
 
 export type ResultKind = CommandResult['kind'];
 

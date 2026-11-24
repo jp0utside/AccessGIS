@@ -2,6 +2,7 @@
 // Nothing here measures, compares or looks up anything spatial (AGENTS.md, architecture rule 3).
 
 import type {
+  ArrowGroupKey,
   BlockedReason,
   CellFacts,
   CommandResult,
@@ -53,6 +54,26 @@ export function distanceText(meters: number): string {
   return Math.round(miles) + ' miles';
 }
 
+/**
+ * True when a precomputed distance says two features are at the same spot (under a meter).
+ * They then have no direction between them, and "50 feet north" would be wrong.
+ */
+export function atSameSpot(distanceM: number): boolean {
+  return distanceM < 1;
+}
+
+/** "1.2 miles south" or "at the same spot": how one place lies from another. */
+export function offsetText(distanceM: number, bearingDeg: number): string {
+  return atSameSpot(distanceM)
+    ? 'at the same spot'
+    : distanceText(distanceM) + ' ' + directionWord(bearingDirection(bearingDeg));
+}
+
+/** "North" or "At the same spot": the name of a group of arrows. */
+export function arrowGroupWord(key: ArrowGroupKey): string {
+  return key === 'here' ? 'At the same spot' : capitalize(directionWord(key));
+}
+
 export function countNoun(count: number, noun: Noun): string {
   return count + ' ' + (count === 1 ? noun.one : noun.many);
 }
@@ -79,15 +100,7 @@ export function placeText(feature: FeatureFacts, verbosity: Verbosity): string {
 export function nearestText(feature: FeatureFacts): string {
   const near = feature.context?.nearestNamed;
   if (!near) return '';
-  return (
-    'Nearest: ' +
-    near.name +
-    ', ' +
-    distanceText(near.distanceM) +
-    ' ' +
-    directionWord(bearingDirection(near.bearingDeg)) +
-    '.'
-  );
+  return 'Nearest: ' + near.name + ', ' + offsetText(near.distanceM, near.bearingDeg) + '.';
 }
 
 export function factsText(facts: Fact[]): string {
@@ -130,13 +143,42 @@ type Candidate = Extract<CommandResult, { kind: 'candidate' }>;
 export function candidateText(result: Candidate, verbosity: Verbosity): string {
   if (verbosity === 'brief') return result.target.label;
   return (
-    capitalize(directionWord(result.direction)) +
-    ', ' +
-    distanceText(result.distanceM) +
+    (atSameSpot(result.distanceM)
+      ? 'At the same spot'
+      : capitalize(directionWord(result.direction)) + ', ' + distanceText(result.distanceM)) +
     ': ' +
     result.target.label +
     placeText(result.target, verbosity) +
     '. Arrow ' +
+    result.index +
+    ' of ' +
+    result.total +
+    (result.group ? arrowGroupSuffix(result.group) : '') +
+    '.'
+  );
+}
+
+/** " to the north" or " at the same spot": which group an arrow is counted in. */
+export function arrowGroupSuffix(key: ArrowGroupKey): string {
+  return key === 'here' ? ' at the same spot' : ' to the ' + directionWord(key);
+}
+
+type ArrowGroup = Extract<CommandResult, { kind: 'arrowGroup' }>;
+
+/**
+ * Step 1 of two-step arrow scanning: "North, 3 places. Direction 1 of 5."
+ * At the full level the places are named.
+ */
+export function arrowGroupText(result: ArrowGroup, verbosity: Verbosity): string {
+  const word = arrowGroupWord(result.direction);
+  if (verbosity === 'brief') return word + ', ' + result.count;
+  const places = result.count === 1 ? '1 place' : result.count + ' places';
+  return (
+    word +
+    ', ' +
+    places +
+    (verbosity === 'full' ? ': ' + joinList(result.names) : '') +
+    '. Direction ' +
     result.index +
     ' of ' +
     result.total +
@@ -331,6 +373,11 @@ const BLOCKED_TEXT: Record<BlockedReason, string> = {
   'menu-closed': 'The menu is closed.',
   'not-scanning': 'Scanning is only used with one switch.',
   'cannot-pin': 'This item cannot be pinned.',
+  'no-parent-layer': 'There is no larger zone above this layer.',
+  'no-parent': 'This place is not inside a larger zone here.',
+  'no-child-layer': 'Nothing is inside the places of this layer here.',
+  'no-children': 'Nothing is inside this place.',
+  'no-groups': 'This list has no headers to jump between.',
 };
 
 type Blocked = Extract<CommandResult, { kind: 'blocked' }>;
@@ -339,7 +386,92 @@ export function blockedText(result: Blocked): string {
   if (result.reason === 'no-neighbor' && result.direction) {
     return 'Nothing to the ' + directionWord(result.direction) + '.';
   }
+  // Zone navigation: name the place and the kind of zone when the result gives them.
+  if (result.reason === 'no-parent' && result.about && result.noun) {
+    return result.about + ' is not inside any ' + result.noun.one + '.';
+  }
+  if (result.reason === 'no-children' && result.about) {
+    return 'Nothing is inside ' + result.about + '.';
+  }
+  if (result.reason === 'no-parent-layer' && result.noun) {
+    return 'There is no larger zone above the ' + result.noun.many + '.';
+  }
+  if (result.reason === 'no-child-layer' && result.noun) {
+    return 'Nothing is inside the ' + result.noun.many + ' here.';
+  }
   return BLOCKED_TEXT[result.reason];
+}
+
+/**
+ * One line of the list mode: the name, where it is, and how it lies from the item before it.
+ * "Belmont Library, Belmont, 1.2 miles south of the previous"
+ * Every part is a fact passed in: the place name comes from context.json and the step from
+ * order.json. The first item of a list has no step.
+ */
+export function listItemText(
+  label: string,
+  place: string | null,
+  fromPrevious: { distanceM: number; bearingDeg: number } | null,
+): string {
+  const parts = [label];
+  if (place) parts.push(place);
+  if (fromPrevious) {
+    parts.push(
+      offsetText(fromPrevious.distanceM, fromPrevious.bearingDeg) +
+        (atSameSpot(fromPrevious.distanceM) ? ' as the previous' : ' of the previous'),
+    );
+  }
+  return parts.join(', ');
+}
+
+const LIST_VIEW_TEXT = {
+  both: 'List and map.',
+  list: 'List only. The map is hidden.',
+  map: 'Map only. The list is hidden.',
+} as const;
+
+export function listViewText(view: keyof typeof LIST_VIEW_TEXT, focusLabel: string | null): string {
+  return LIST_VIEW_TEXT[view] + (focusLabel ? ' Still on ' + focusLabel + '.' : '');
+}
+
+type Level = Extract<CommandResult, { kind: 'level' }>;
+
+/**
+ * A move up or down the hierarchy, with its level.
+ * At the top: "District 3, 2 of 5 supervisor districts."
+ * Below it: "Belmont, city or community, 1 of 4 in District 3."
+ * At the full level, what is inside is added: "Inside: 3 libraries and 1 Caltrain station."
+ */
+export function levelText(result: Level, verbosity: Verbosity): string {
+  const { to, position, within } = result;
+  if (verbosity === 'brief') return to.label;
+  const head = within
+    ? to.label +
+      ', ' +
+      result.noun.one +
+      ', ' +
+      position.index +
+      ' of ' +
+      position.total +
+      ' in ' +
+      within.label +
+      '.'
+    : to.label + ', ' + position.index + ' of ' + position.total + ' ' + result.noun.many + '.';
+  const parts = [head];
+  // Going in: say what else the zone holds, so the other layers are not a secret.
+  if (result.also.length) {
+    parts.push(
+      'Also inside ' +
+        result.from.label +
+        ': ' +
+        joinList(result.also.map((c) => countNoun(c.count, c.noun))) +
+        '.',
+    );
+  }
+  if (verbosity === 'full' && result.inside.length) {
+    parts.push('Inside: ' + joinList(result.inside.map((c) => countNoun(c.count, c.noun))) + '.');
+  }
+  return parts.join(' ');
 }
 
 type View = Extract<CommandResult, { kind: 'view' }>;
@@ -389,14 +521,7 @@ export function aroundText(result: Around): string {
     result.feature.label +
     ': ' +
     result.items
-      .map(
-        (item) =>
-          item.label +
-          ', ' +
-          distanceText(item.distanceM) +
-          ' ' +
-          directionWord(bearingDirection(item.bearingDeg)),
-      )
+      .map((item) => item.label + ', ' + offsetText(item.distanceM, item.bearingDeg))
       .join('; ') +
     '.'
   );
@@ -445,7 +570,13 @@ export function menuText(result: MenuResult, verbosity: Verbosity): string {
     case 'item':
       return menuItemText(result, verbosity);
     case 'changed':
-      return result.item ? result.item.label + ': ' + (result.item.value ?? '') + '.' : '';
+      return result.item
+        ? result.item.label +
+            ': ' +
+            (result.item.value ?? '') +
+            '.' +
+            (result.note ? ' ' + result.note : '')
+        : '';
     case 'pinned':
       return 'Pinned: ' + (result.item?.label ?? '') + '.';
     case 'unpinned':

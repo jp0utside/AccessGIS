@@ -4,10 +4,8 @@
 
 import {
   area as turfArea,
-  bearing as turfBearing,
   booleanPointInPolygon,
   centerOfMass,
-  distance as turfDistance,
   featureCollection,
   point as turfPoint,
   pointOnFeature,
@@ -23,6 +21,7 @@ import {
   type ContextEntry,
   type Direction8,
   type FeatureId,
+  type HierarchyEntry,
   type Hop,
   type IndexEntry,
   type LonLat,
@@ -52,13 +51,35 @@ const roundDeg = (d: number): number => {
 };
 const roundCoord = (c: number): number => round(c, 6);
 
+// Distance and bearing are Turf's formulas (haversine on a sphere of radius 6,371,008.8 m, and
+// the initial great-circle bearing), written out here step for step. Turf's own functions wrap
+// every call in checks and objects, which is too slow for the tens of millions of pairs a
+// large layer needs. A test checks that these give exactly the numbers Turf gives.
+const EARTH_RADIUS_M = 6371008.8;
+const toRadians = (degrees: number): number => ((degrees % 360) * Math.PI) / 180;
+
 export function distanceM(a: LonLat, b: LonLat): number {
-  return turfDistance(a, b, { units: 'meters' });
+  const dLat = toRadians(b[1] - a[1]);
+  const dLon = toRadians(b[0] - a[0]);
+  const lat1 = toRadians(a[1]);
+  const lat2 = toRadians(b[1]);
+  const h =
+    Math.pow(Math.sin(dLat / 2), 2) +
+    Math.pow(Math.sin(dLon / 2), 2) * Math.cos(lat1) * Math.cos(lat2);
+  return 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h)) * EARTH_RADIUS_M;
 }
 
 /** Initial great-circle bearing from a to b, 0 to 360. */
 export function bearingDeg(a: LonLat, b: LonLat): number {
-  return (turfBearing(a, b) + 360) % 360;
+  const lon1 = toRadians(a[0]);
+  const lon2 = toRadians(b[0]);
+  const lat1 = toRadians(a[1]);
+  const lat2 = toRadians(b[1]);
+  const y = Math.sin(lon2 - lon1) * Math.cos(lat2);
+  const x =
+    Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(lon2 - lon1);
+  const degrees = ((Math.atan2(y, x) % (2 * Math.PI)) * 180) / Math.PI;
+  return (degrees + 360) % 360;
 }
 
 /** The 45 degree sector a bearing falls in. North covers 337.5 to 22.5. */
@@ -98,16 +119,73 @@ export function bboxOf(feature: AnyFeature): BBox {
   return [roundCoord(w), roundCoord(s), roundCoord(e), roundCoord(n)];
 }
 
-/** The point itself, or the center of mass of a polygon moved inside it if needed. */
+/**
+ * A point well inside a polygon, for polygons whose center of mass falls outside them (an L
+ * shape, a ring around a bay). Horizontal lines are laid across the largest part of the
+ * polygon at several heights; the point is the middle of the widest stretch of polygon that
+ * any of them crosses. Holes are respected. Null for a degenerate polygon.
+ */
+export function widestInsidePoint(feature: PolyFeature): LonLat | null {
+  const parts =
+    feature.geometry.type === 'Polygon'
+      ? [feature.geometry.coordinates]
+      : feature.geometry.coordinates;
+  const ringArea = (ring: Position[]): number => {
+    let sum = 0;
+    for (let i = 0; i < ring.length - 1; i++) {
+      sum += ring[i]![0]! * ring[i + 1]![1]! - ring[i + 1]![0]! * ring[i]![1]!;
+    }
+    return Math.abs(sum) / 2;
+  };
+  let part: Position[][] | null = null;
+  for (const candidate of parts) {
+    if (!candidate[0]) continue;
+    if (!part || ringArea(candidate[0]) > ringArea(part[0]!)) part = candidate;
+  }
+  if (!part) return null;
+  let south = Infinity;
+  let north = -Infinity;
+  for (const p of part[0]!) {
+    south = Math.min(south, p[1]!);
+    north = Math.max(north, p[1]!);
+  }
+  let best: { width: number; point: LonLat } | null = null;
+  for (const share of [0.5, 0.375, 0.625, 0.25, 0.75, 0.125, 0.875]) {
+    const y = south + share * (north - south);
+    // Where the line crosses the rings. Between crossing 1 and 2, 3 and 4, ... it is inside.
+    const xs: number[] = [];
+    for (const ring of part) {
+      for (let i = 0; i < ring.length - 1; i++) {
+        const [ax, ay] = ring[i] as [number, number];
+        const [bx, by] = ring[i + 1] as [number, number];
+        if (ay > y !== by > y) xs.push(ax + ((y - ay) / (by - ay)) * (bx - ax));
+      }
+    }
+    xs.sort((p, q) => p - q);
+    for (let i = 0; i + 1 < xs.length; i += 2) {
+      const width = xs[i + 1]! - xs[i]!;
+      if (!best || width > best.width) best = { width, point: [(xs[i]! + xs[i + 1]!) / 2, y] };
+    }
+  }
+  return best?.point ?? null;
+}
+
+/**
+ * The label point of a feature: the point itself, or for a polygon its center of mass. When
+ * the center of mass is outside the polygon, a point well inside it is used instead (never a
+ * point on the border, which would make "which zone holds this" a coin toss).
+ */
 export function insidePoint(feature: AnyFeature): LonLat {
   if (feature.geometry.type === 'Point') {
     const [x, y] = feature.geometry.coordinates;
     return [roundCoord(x!), roundCoord(y!)];
   }
   const poly = feature as PolyFeature;
-  let pt = centerOfMass(poly);
-  if (!booleanPointInPolygon(pt, poly)) pt = pointOnFeature(poly);
-  const [x, y] = pt.geometry.coordinates;
+  const center = centerOfMass(poly).geometry.coordinates;
+  let [x, y] = center;
+  if (!booleanPointInPolygon(center, poly, { ignoreBoundary: true })) {
+    [x, y] = widestInsidePoint(poly) ?? pointOnFeature(poly).geometry.coordinates;
+  }
   return [roundCoord(x!), roundCoord(y!)];
 }
 
@@ -343,6 +421,24 @@ export const TRIM_FACTOR = 3;
 type Pair = [a: FeatureId, b: FeatureId, via: AdjacentLink['via']];
 
 /**
+ * Points at the same spot (closer than 1 meter) cannot be triangulated apart. The first one
+ * in the layer stands for the spot; each of the others is paired with it.
+ */
+export function splitSameSpot(index: IndexEntry[]): {
+  unique: IndexEntry[];
+  twins: { a: FeatureId; b: FeatureId }[];
+} {
+  const unique: IndexEntry[] = [];
+  const twins: { a: FeatureId; b: FeatureId }[] = [];
+  for (const f of index) {
+    const first = unique.find((u) => distanceM(u.point, f.point) < 1);
+    if (first) twins.push({ a: first.id, b: f.id });
+    else unique.push(f);
+  }
+  return { unique, twins };
+}
+
+/**
  * Pairs of natural neighbors among points: the edges of the Delaunay triangulation, computed
  * on a flat projection in meters. Points at the same spot (closer than 1 meter) are left out
  * here and linked up by `connect`.
@@ -350,10 +446,7 @@ type Pair = [a: FeatureId, b: FeatureId, via: AdjacentLink['via']];
 export function naturalNeighborPairs(index: IndexEntry[]): { a: FeatureId; b: FeatureId }[] {
   const lat0 = index.reduce((s, e) => s + e.point[1], 0) / Math.max(1, index.length);
   const project = makeProjector(lat0);
-  const unique: IndexEntry[] = [];
-  for (const f of index) {
-    if (!unique.some((u) => distanceM(u.point, f.point) < 1)) unique.push(f);
-  }
+  const { unique } = splitSameSpot(index);
   if (unique.length < 3) return [];
   const triangles = tin(
     featureCollection(unique.map((f, i) => turfPoint(project(f.point), { i }))),
@@ -391,17 +484,40 @@ export function trimLongPairs<T extends { a: FeatureId; b: FeatureId }>(
 /**
  * Add bridge links until every feature can be reached from every other one. Each bridge is the
  * shortest link, between feature points, from one group to a feature outside it.
+ *
+ * `candidates` are links that are known to hold the shortest way between groups, shortest
+ * first: for points, the natural neighbor links that were trimmed as too long (the shortest
+ * link out of any group of points is always one of the Delaunay edges). They are tried first,
+ * which is quick. The search over all pairs that follows then only has work left when the
+ * candidates did not join everything (points at the same spot, or no candidates at all).
  */
-export function connect(index: IndexEntry[], pairs: Pair[]): Pair[] {
+export function connect(
+  index: IndexEntry[],
+  pairs: Pair[],
+  candidates: { a: FeatureId; b: FeatureId }[] = [],
+): Pair[] {
   const out = [...pairs];
   const group = new Map<FeatureId, FeatureId>(index.map((f) => [f.id, f.id]));
   const find = (id: FeatureId): FeatureId => {
     let root = id;
     while (group.get(root) !== root) root = group.get(root)!;
-    group.set(id, root);
+    // Point every feature on the way straight at the root, so the next look-up is short.
+    for (let at = id; at !== root;) {
+      const next = group.get(at)!;
+      group.set(at, root);
+      at = next;
+    }
     return root;
   };
   for (const [a, b] of out) group.set(find(a), find(b));
+  let groups = new Set(index.map((f) => find(f.id))).size;
+  for (const { a, b } of candidates) {
+    if (groups <= 1) break;
+    if (find(a) === find(b)) continue;
+    out.push([a, b, 'bridge']);
+    group.set(find(a), find(b));
+    groups--;
+  }
   for (;;) {
     const roots = new Set(index.map((f) => find(f.id)));
     if (roots.size <= 1) break;
@@ -460,12 +576,23 @@ export function pointAdjacency(index: IndexEntry[]): {
   trimLinksOverM: number;
 } {
   const byId = new Map(index.map((f) => [f.id, f]));
-  const { kept, limitM } = trimLongPairs(naturalNeighborPairs(index), (p) =>
-    distanceM(byId.get(p.a)!.point, byId.get(p.b)!.point),
-  );
+  const lengthOf = (p: { a: FeatureId; b: FeatureId }): number =>
+    distanceM(byId.get(p.a)!.point, byId.get(p.b)!.point);
+  const natural = naturalNeighborPairs(index);
+  const { kept, limitM } = trimLongPairs(natural, lengthOf);
+  // The links that were trimmed, shortest first: where groups got cut off, the shortest of
+  // these that joins two groups is the bridge.
+  const keptSet = new Set(kept);
+  const trimmed = natural
+    .filter((p) => !keptSet.has(p))
+    .map((p) => ({ ...p, length: lengthOf(p) }))
+    .sort((x, y) => x.length - y.length || x.a - y.a || x.b - y.b);
   const pairs = connect(
     index,
     kept.map((p): Pair => [p.a, p.b, 'natural']),
+    // Points at the same spot were left out of the triangulation: each is bridged to the
+    // point that stands for the spot, before anything else.
+    [...splitSameSpot(index).twins, ...trimmed],
   );
   return { adjacent: adjacencyFrom(index, pairs), trimLinksOverM: limitM };
 }
@@ -852,16 +979,31 @@ export function nearestIn(
 ): Record<string, NeighborLink[]> {
   const out: Record<string, NeighborLink[]> = {};
   for (const f of index) {
-    out[String(f.id)] = others
-      .filter((o) => !(sameLayer && o.id === f.id))
-      .map((o) => ({ o, d: distanceM(f.point, o.point) }))
-      .sort((a, b) => a.d - b.d || a.o.id - b.o.id)
-      .slice(0, count)
-      .map(({ o, d }) => ({
-        id: o.id,
-        distanceM: roundM(d),
-        bearingDeg: roundDeg(d < 1 ? 0 : bearingDeg(f.point, o.point)),
-      }));
+    // Keep only the nearest few while going through the others once: sorting all of them for
+    // every feature is what made a large layer slow. Ties go to the lower id, as before.
+    const best: { o: IndexEntry; d: number }[] = [];
+    for (const o of others) {
+      if (sameLayer && o.id === f.id) continue;
+      const d = distanceM(f.point, o.point);
+      const last = best[best.length - 1];
+      if (best.length === count && last && (d > last.d || (d === last.d && o.id > last.o.id))) {
+        continue;
+      }
+      let at = best.length;
+      while (
+        at > 0 &&
+        (best[at - 1]!.d > d || (best[at - 1]!.d === d && best[at - 1]!.o.id > o.id))
+      ) {
+        at--;
+      }
+      best.splice(at, 0, { o, d });
+      if (best.length > count) best.pop();
+    }
+    out[String(f.id)] = best.map(({ o, d }) => ({
+      id: o.id,
+      distanceM: roundM(d),
+      bearingDeg: roundDeg(d < 1 ? 0 : bearingDeg(f.point, o.point)),
+    }));
   }
   return out;
 }
@@ -888,4 +1030,45 @@ export function buildSalience(
   const ranks: Record<string, number> = {};
   order.forEach((id, i) => (ranks[String(id)] = i + 1));
   return { basis, order, ranks };
+}
+
+// ---------------------------------------------------------------------------
+// Hierarchy: parent and child links between the layers of a scenario
+// ---------------------------------------------------------------------------
+
+/**
+ * Parent and child links for one layer. The rule: a child belongs to the parent feature that
+ * contains its label point. That is the `primary` zone of containment.json (the smallest zone
+ * holding the point, where zones overlap), so no new geometry is needed here.
+ *
+ * @param containmentOf The containment of every layer of the scenario, by layer id.
+ */
+export function buildHierarchy(
+  layerId: string,
+  index: IndexEntry[],
+  parentLayer: string | null,
+  childLayers: string[],
+  containmentOf: (layerId: string) => ContainmentFile['features'],
+): Record<string, HierarchyEntry> {
+  const out: Record<string, HierarchyEntry> = {};
+  const own = containmentOf(layerId);
+  for (const f of index) {
+    const children: Record<string, FeatureId[]> = {};
+    for (const child of childLayers) children[child] = [];
+    out[String(f.id)] = {
+      parent: parentLayer ? (own[String(f.id)]?.[parentLayer]?.primary ?? null) : null,
+      children,
+    };
+  }
+  for (const child of childLayers) {
+    for (const [childId, zones] of Object.entries(containmentOf(child))) {
+      const parent = zones[layerId]?.primary;
+      if (parent === null || parent === undefined) continue;
+      out[String(parent)]?.children[child]!.push(Number(childId));
+    }
+  }
+  for (const entry of Object.values(out)) {
+    for (const ids of Object.values(entry.children)) ids.sort((a, b) => a - b);
+  }
+  return out;
 }

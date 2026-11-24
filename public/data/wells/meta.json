@@ -1,0 +1,52 @@
+{
+  "id": "wells",
+  "name": "Wells",
+  "sourceUrl": "https://services.arcgis.com/yq3FgOI44hYHAFVZ/arcgis/rest/services/Wells/FeatureServer/0",
+  "attribution": "County of San Mateo",
+  "snapshotDate": "2026-11-24",
+  "exportPath": "geojson",
+  "geometry": "point",
+  "geometryTypes": [
+    "Point"
+  ],
+  "featureCount": 5673,
+  "serviceCount": 5673,
+  "objectIdField": "OBJECTID",
+  "fields": [
+    {
+      "name": "OBJECTID",
+      "type": "esriFieldTypeOID",
+      "alias": "OBJECTID"
+    },
+    {
+      "name": "Diameter",
+      "type": "esriFieldTypeString",
+      "alias": "Diameter"
+    },
+    {
+      "name": "DTW",
+      "type": "esriFieldTypeInteger",
+      "alias": "DTW"
+    },
+    {
+      "name": "TD",
+      "type": "esriFieldTypeInteger",
+      "alias": "TD"
+    },
+    {
+      "name": "Type",
+      "type": "esriFieldTypeString",
+      "alias": "Type"
+    }
+  ],
+  "maxRecordCount": 2000,
+  "pages": 3,
+  "omittedFields": [
+    "APN",
+    "Name",
+    "Comments",
+    "PermitNumber",
+    "Driller",
+    "TempLink"
+  ]
+}

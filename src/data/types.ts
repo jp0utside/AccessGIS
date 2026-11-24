@@ -24,6 +24,12 @@ export interface LayerMeta {
   serviceCount: number | null;
   objectIdField: string;
   fields: { name: string; type: string; alias: string }[];
+  /** (M3) The most features one request to the service returns, when the snapshot noted it. */
+  maxRecordCount?: number | null;
+  /** (M3) How many requests the snapshot took. */
+  pages?: number;
+  /** (M3) Fields of the service that were left out of the snapshot on purpose. */
+  omittedFields?: string[];
 }
 
 /** index.json: what a mode needs to name, place and show a feature without reading geometry. */
@@ -71,6 +77,11 @@ export interface NeighborsFile {
   kind: 'nearest-per-sector' | 'shared-border';
   /** Points only: natural neighbor links longer than this were dropped as too long. */
   trimLinksOverM?: number;
+  /**
+   * (M3) True for a large layer: `sectors` is empty for every feature, because the nearest
+   * neighbor per compass sector was not built. `adjacent` is complete.
+   */
+  sectorsOmitted?: boolean;
   features: Record<string, NeighborEntry>;
 }
 
@@ -191,6 +202,27 @@ export interface SalienceFile {
   ranks: Record<string, number>;
 }
 
+/**
+ * hierarchy.json: parent and child links between the layers of a scenario. A child belongs to
+ * the parent feature that contains its label point (the smallest one, where zones overlap).
+ */
+export interface HierarchyEntry {
+  /** The feature of the parent layer this feature belongs to, or null. */
+  parent: FeatureId | null;
+  /** Child layer id, then the ids of this feature's children in that layer. */
+  children: Record<string, FeatureId[]>;
+}
+export interface HierarchyFile {
+  layer: string;
+  snapshotDate: string;
+  scenario: string;
+  /** The layer that `parent` ids are in, or null when this layer has no parent layer. */
+  parentLayer: string | null;
+  /** The layers that `children` ids are in. */
+  childLayers: string[];
+  features: Record<string, HierarchyEntry>;
+}
+
 /** Everything the app holds for one layer. */
 export interface LayerData {
   meta: LayerMeta;
@@ -201,6 +233,7 @@ export interface LayerData {
   context: ContextFile;
   salience: SalienceFile;
   around: AroundFile;
+  hierarchy: HierarchyFile;
 }
 
 export interface ScenarioData {

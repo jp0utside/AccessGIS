@@ -1,10 +1,11 @@
 // "/modes/<mode-id>/stage?scenario=<id>": the full-screen test stage.
-// Nothing else is on the page, the map has focus from the start, and Escape always leaves.
+// Nothing else is on the page, the map has focus from the start, and Escape leaves (after
+// closing the command menu, if that is open).
 
 import type { InputProfileId } from '../commands/types';
 import { secondsText } from '../describe/phrases';
 import { PROFILES } from '../input/profiles';
-import type { Mode } from '../modes/types';
+import type { Mode, ModeContext } from '../modes/types';
 import { attribution } from '../pages/attribution';
 import { scenarioDef } from '../data/catalog';
 import { h, modeSelector, modeUrl, stageUrl } from '../pages/dom';
@@ -18,8 +19,25 @@ import {
   type Verbosity,
 } from '../session/settings';
 import { PROFILE_PARAM, profileUrl } from '../session/profiles';
-import { createLab } from './lab';
-import { detailsPanel, menuCard, menuHint, menuViewOf, saidCard, settingsSummary } from './widgets';
+import { benchmarkTask, tasksFor, type BenchmarkTask } from '../benchmark/tasks';
+import { createMode } from '../modes';
+import { SessionRecorder, taskResultText, watchStage } from '../session/recorder';
+import { TaskRunner } from '../session/task-runner';
+import { createLab, startFromQuery } from './lab';
+import { sessionCard } from './session-card';
+import {
+  detailsPanel,
+  listCard,
+  menuCard,
+  menuHint,
+  menuViewOf,
+  saidCard,
+  settingsSummary,
+} from './widgets';
+
+/** "task=<id>" in the address picks a benchmark task; "record=on" turns recording on. */
+export const TASK_PARAM = 'task';
+export const RECORD_PARAM = 'record';
 
 export async function renderStage(
   root: HTMLElement,
@@ -37,6 +55,9 @@ export async function renderStage(
     return query;
   };
   const initial = settingsFromQuery(params);
+  // A task named in the address puts the mode at the task's start from the first moment.
+  const namedTask = benchmarkTask(params.get(TASK_PARAM));
+  const initialTask = namedTask?.scenario === scenario.id ? namedTask : null;
 
   const inputSelect = h(
     'select',
@@ -77,6 +98,7 @@ export async function renderStage(
     { class: 'stage-map', id: 'stage-map', tabindex: '0', 'data-testid': 'map-host' },
     mapView,
     h('p', { class: 'screen-off-note' }, 'The screen is off. The map is hidden.'),
+    h('p', { class: 'list-only-note' }, 'The map is hidden. The list is shown.'),
   );
   const said = saidCard();
   const caption = said.caption;
@@ -101,6 +123,16 @@ export async function renderStage(
   );
   const details = detailsPanel();
   let runMenuItem: (id: string) => void = () => undefined;
+  // The list mode's list sits beside the map. A click on a line is a command, like a key.
+  const views = h('div', { class: 'stage-views', 'data-testid': 'stage-views' });
+  const list = listCard(views, (id) => {
+    running?.registry.run(
+      'focus.jumpTo',
+      { id },
+      { profile: running.settings.get().profile, input: 'pointer' },
+    );
+  });
+  views.append(list.card, host);
 
   const stage = h(
     'main',
@@ -138,8 +170,15 @@ export async function renderStage(
     h(
       'div',
       { class: 'stage-body' },
-      h('section', { class: 'stage-main', 'aria-label': 'Map stage' }, host, said.card, status),
-      h('div', { class: 'stage-side' }, details.card, menu.card, summary.box, profileForm),
+      h('section', { class: 'stage-main', 'aria-label': 'Map stage' }, views, said.card, status),
+      h(
+        'div',
+        { class: 'stage-side', 'data-testid': 'stage-side' },
+        details.card,
+        menu.card,
+        summary.box,
+        profileForm,
+      ),
     ),
   );
   root.replaceChildren(stage);
@@ -147,13 +186,20 @@ export async function renderStage(
   const leave = (): void => {
     location.assign(backUrl);
   };
-  // Escape leaves from anywhere on the stage, including the controls.
+  // Escape works from anywhere on the stage, including the controls and the menu card. It
+  // closes one thing at a time: a menu page, then the menu. With nothing open it leaves.
   stage.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !event.defaultPrevented) {
-      event.preventDefault();
-      leave();
-    }
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    event.preventDefault();
+    const step = running?.menu.escapeStep();
+    if (!running || !step) return leave();
+    running.registry.run(step.command, step.args, {
+      profile: running.settings.get().profile,
+      input: 'Escape',
+    });
   });
+  /** The mode context, once the data has loaded. */
+  let running: ModeContext | null = null;
 
   let lab: Awaited<ReturnType<typeof createLab>>;
   try {
@@ -163,6 +209,9 @@ export async function renderStage(
       mapContainer: mapView,
       embedded: false,
       modeId: mode.id,
+      ...(initialTask
+        ? { layerId: initialTask.layer, start: initialTask.start }
+        : startFromQuery(params)),
       profileName: params.get(PROFILE_PARAM),
       // A profile saved in another mode opens that mode's stage with the profile's settings.
       openProfile: (profile) => {
@@ -172,6 +221,7 @@ export async function renderStage(
         location.assign(target.slice(0, target.indexOf('?') + 1) + query.toString());
       },
       panel: details.panel,
+      list: list.view,
       settings: initial,
       map: params.get('map') === 'off' ? 'off' : 'on',
       onLeave: leave,
@@ -183,6 +233,7 @@ export async function renderStage(
     return;
   }
   const { ctx, announcer, manager } = lab;
+  running = ctx;
   status.replaceWith(attribution(lab.scenario, { compact: true }));
 
   announcer.onAnnounce((a) => {
@@ -262,6 +313,99 @@ export async function renderStage(
     const paused = entry.result.action === 'paused';
     scanPause.setAttribute('aria-pressed', String(paused));
     scanPause.textContent = paused ? 'Resume scanning' : 'Pause scanning';
+  });
+
+  // Test sessions: recording, and the task runner (docs/DESIGN.md section 12.3).
+  const recorder = new SessionRecorder(() => window.sessionStorage);
+  watchStage(recorder, { registry: ctx.registry, announcer, settings: ctx.settings });
+  const notePage = (): void =>
+    recorder.add({
+      type: 'page',
+      mode: mode.id,
+      scenario: scenario.id,
+      layer: ctx.session.layerId,
+      settings: ctx.settings.get(),
+    });
+  const runner = new TaskRunner({
+    registry: ctx.registry,
+    session: ctx.session,
+    modeId: () => mode.id,
+    profile: () => ctx.settings.get().profile,
+    // A fresh mode at the task's start: the same clean state as a new page load.
+    restart: (task) => {
+      manager.exit();
+      ctx.session.setLayer(task.layer);
+      ctx.start = task.start;
+      manager.enter(createMode(mode.id)!);
+      drawMenu();
+      host.focus();
+    },
+  });
+  runner.onEvent((event) => {
+    if (event.type === 'start') {
+      recorder.add({
+        type: 'task-start',
+        task: event.task.id,
+        question: event.task.question,
+        mode: mode.id,
+      });
+      // The menu now has "Give up the task".
+      ctx.menu.changed();
+      return;
+    }
+    recorder.add({ type: 'task-end', ...event.result });
+    recorder.persist();
+    ctx.menu.changed();
+    if (event.result.outcome !== 'reached') return;
+    // The mode announces the place first. One announcement then carries both, so the result
+    // does not cut the name of the place off.
+    const text = 'Task done. ' + taskResultText(event.result, event.task.targetLabel);
+    queueMicrotask(() => {
+      const said = announcer.history[announcer.history.length - 1]?.text ?? '';
+      announcer.announce((said ? said + ' ' : '') + text);
+    });
+  });
+  // While a task runs the command menu offers the way out of it, for every input profile.
+  ctx.menu.setSessionItems(() =>
+    runner.current
+      ? [
+          {
+            id: 'give-up',
+            label: 'Give up the task',
+            act: {
+              type: 'note',
+              text: () => {
+                const ended = runner.giveUp();
+                return ended ? 'Task ended. ' + taskResultText(ended) : 'No task is running.';
+              },
+            },
+          },
+        ]
+      : [],
+  );
+  const session = sessionCard({
+    recorder,
+    runner,
+    announcer,
+    tasks: tasksFor(scenario.id),
+    initialTask,
+    onRecordingStarted: notePage,
+    onTaskPicked: (task: BenchmarkTask | null) => {
+      const next = new URLSearchParams(location.search);
+      if (task) next.set(TASK_PARAM, task.id);
+      else next.delete(TASK_PARAM);
+      history.replaceState(null, '', location.pathname + '?' + next.toString());
+    },
+  });
+  stage.querySelector('[data-testid="stage-side"]')!.append(session.card);
+  if (window.__lab) window.__lab.recording = () => recorder.recording;
+  // "record=on" in the address turns recording on, unless a recording is already there.
+  if (params.get(RECORD_PARAM) === 'on' && recorder.state === 'off') recorder.start();
+  // A recording that was on when the last stage was left carries on here.
+  notePage();
+  window.addEventListener('pagehide', () => {
+    runner.abandon();
+    recorder.persist();
   });
 
   manager.enter(mode);

@@ -621,7 +621,10 @@ describe('focus-region', () => {
     registry.run('region.open');
     await settle();
     expect(lastResult()).toMatchObject({ kind: 'regionListed', count: 2, exceededLimit: true });
-    expect(h.lastSaid()).toMatch(/The service stopped at its record limit\. There are more\.$/);
+    // The person is told the list is short, by how much if that is known, and what to do.
+    expect(h.lastSaid()).toMatch(
+      /^This region holds more than 2 libraries, and the service lists only 2 at a time\. Some are missing from this list\. Make the region smaller to reach them all\. The first 2: .+ and .+\.$/,
+    );
     h.manager.exit();
     h.manager.enter(
       createFocusRegionMode({

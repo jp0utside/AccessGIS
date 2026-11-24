@@ -1,12 +1,13 @@
 // Loads a scenario from the static snapshot and decoration files in public/data/.
 // The app never queries county services here (see AGENTS.md, data rules).
 
-import { scenarioDef } from './catalog';
+import { decorationDir, scenarioDef } from './catalog';
 import type {
   AroundFile,
   BBox,
   ContainmentFile,
   ContextFile,
+  HierarchyFile,
   IndexFile,
   LayerData,
   LayerMeta,
@@ -27,11 +28,17 @@ export const fetchJSON: ReadJSON = async (relativePath) => {
   return res.json();
 };
 
-export async function loadLayer(id: string, read: ReadJSON = fetchJSON): Promise<LayerData> {
-  const [meta, index, neighbors, order, containment, context, salience, around] =
-    (await Promise.all(
-      [
-        'meta.json',
+export async function loadLayer(
+  id: string,
+  read: ReadJSON = fetchJSON,
+  scenarioId: string = scenarioDef(null).id,
+): Promise<LayerData> {
+  // The snapshot's meta.json is in the layer's folder; decoration is per scenario.
+  const dir = decorationDir(scenarioId, id);
+  const [meta, index, neighbors, order, containment, context, salience, around, hierarchy] =
+    (await Promise.all([
+      read(id + '/meta.json'),
+      ...[
         'index.json',
         'neighbors.json',
         'order.json',
@@ -39,8 +46,9 @@ export async function loadLayer(id: string, read: ReadJSON = fetchJSON): Promise
         'context.json',
         'salience.json',
         'around.json',
-      ].map((name) => read(id + '/' + name)),
-    )) as [
+        'hierarchy.json',
+      ].map((name) => read(dir + '/' + name)),
+    ])) as [
       LayerMeta,
       IndexFile,
       NeighborsFile,
@@ -49,6 +57,7 @@ export async function loadLayer(id: string, read: ReadJSON = fetchJSON): Promise
       ContextFile,
       SalienceFile,
       AroundFile,
+      HierarchyFile,
     ];
   return {
     meta,
@@ -59,6 +68,7 @@ export async function loadLayer(id: string, read: ReadJSON = fetchJSON): Promise
     context,
     salience,
     around,
+    hierarchy,
   };
 }
 
@@ -67,7 +77,7 @@ export async function loadScenario(
   read: ReadJSON = fetchJSON,
 ): Promise<ScenarioData> {
   const def = scenarioDef(id);
-  const loaded = await Promise.all(def.layerIds.map((layerId) => loadLayer(layerId, read)));
+  const loaded = await Promise.all(def.layerIds.map((layerId) => loadLayer(layerId, read, def.id)));
   const layers = new Map(def.layerIds.map((layerId, i) => [layerId, loaded[i]!]));
   const bbox: BBox = [Infinity, Infinity, -Infinity, -Infinity];
   for (const layer of loaded) {

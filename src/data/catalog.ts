@@ -34,6 +34,17 @@ export interface LayerDef {
   label(props: Props, id: FeatureId): string;
   /** Attribute facts added at the `standard` and `full` description levels. */
   describe: { standard: FieldSpec[]; full: FieldSpec[] };
+  /**
+   * Fields of the service that the snapshot leaves out: they are never asked for, so they are
+   * in no file of the lab (docs/DATA.md).
+   */
+  omitFields?: string[];
+  /**
+   * True for a layer too large to treat like the others (docs/DESIGN.md section 12.7). The
+   * build step uses a spatial index for it, and it has more features than one request to the
+   * service returns.
+   */
+  large?: boolean;
 }
 
 const BASE = 'https://services.arcgis.com/yq3FgOI44hYHAFVZ/arcgis/rest/services';
@@ -171,7 +182,78 @@ export const LAYERS: LayerDef[] = [
     },
     describe: { standard: [], full: [{ field: 'ABBREVIATION', label: 'Abbreviation' }] },
   },
+  // Layers of the later scenarios (docs/DATA.md).
+  {
+    id: 'census-tracts',
+    name: 'Census Tracts',
+    noun: { one: 'census tract', many: 'census tracts' },
+    geometry: 'polygon',
+    expectedCount: 173,
+    url: `${BASE}/Census_Tracts/FeatureServer/0`,
+    cellSizeM: 10000,
+    rowBandM: 1250,
+    named: true,
+    salience: 'area',
+    label: (p) => `Tract ${tractName(text(p.TRACTCE))}`,
+    describe: {
+      standard: [],
+      full: [{ field: 'GEOID', label: 'Census id' }],
+    },
+  },
+  {
+    id: 'block-groups',
+    name: 'Census Block Groups',
+    noun: { one: 'block group', many: 'block groups' },
+    geometry: 'polygon',
+    expectedCount: 499,
+    url: `${BASE}/Census_Block_Groups/FeatureServer/0`,
+    cellSizeM: 6000,
+    rowBandM: 750,
+    named: true,
+    salience: 'area',
+    label: (p) => `Block group ${text(p.BLKGRPCE)}, tract ${tractName(text(p.TRACTCE))}`,
+    describe: {
+      standard: [],
+      full: [{ field: 'GEOID', label: 'Census id' }],
+    },
+  },
+  {
+    id: 'wells',
+    name: 'Wells',
+    noun: { one: 'well', many: 'wells' },
+    geometry: 'point',
+    expectedCount: 5673,
+    url: `${BASE}/Wells/FeatureServer/0`,
+    cellSizeM: 4000,
+    rowBandM: 500,
+    // Wells are told apart by number only: see omitFields.
+    named: false,
+    salience: 'distance-from-center',
+    large: true,
+    // APN is a parcel number. Name is in most cases a street address, Comments is free text
+    // that sometimes names an owner, and the rest are not needed either. The lab needs where
+    // the wells are, not whose they are.
+    omitFields: ['APN', 'Name', 'Comments', 'PermitNumber', 'Driller', 'TempLink'],
+    label: (_p, id) => `Well ${id}`,
+    describe: {
+      standard: [{ field: 'Type', label: 'Type' }],
+      full: [
+        { field: 'Type', label: 'Type' },
+        { field: 'Diameter', label: 'Diameter' },
+        { field: 'DTW', label: 'Depth to water' },
+        { field: 'TD', label: 'Total depth' },
+      ],
+    },
+  },
 ];
+
+/** "600100" -> "6001", "601902" -> "6019.02": a census tract code as it is written. */
+export function tractName(code: string): string {
+  const digits = code.trim();
+  if (!/^\d{6}$/.test(digits)) return digits;
+  const whole = String(Number(digits.slice(0, 4)));
+  return digits.endsWith('00') ? whole : whole + '.' + digits.slice(4);
+}
 
 export function layerDef(id: string): LayerDef {
   const def = LAYERS.find((l) => l.id === id);
@@ -184,6 +266,13 @@ export interface ScenarioDef {
   label: string;
   layerIds: string[];
   defaultFocusLayer: string;
+  /**
+   * Zone hierarchy (docs/DESIGN.md section 4, hierarchy.json): pairs of parent layer and child
+   * layer. A child belongs to the parent feature that contains its label point. A layer can be
+   * the child of several layers; the first pair that names it gives the parent that
+   * focus.parent goes to.
+   */
+  hierarchy: [parent: string, child: string][];
 }
 
 export const SCENARIOS: ScenarioDef[] = [
@@ -199,8 +288,57 @@ export const SCENARIOS: ScenarioDef[] = [
       'supervisor-districts',
     ],
     defaultFocusLayer: 'libraries',
+    // A district contains cities and zip code areas; a zone contains the points inside it.
+    hierarchy: [
+      ['supervisor-districts', 'cities'],
+      ['supervisor-districts', 'zip-areas'],
+      ['cities', 'libraries'],
+      ['cities', 'caltrain-stations'],
+      ['zip-areas', 'zip-points'],
+      ['cities', 'zip-points'],
+      ['zip-areas', 'libraries'],
+      ['zip-areas', 'caltrain-stations'],
+    ],
+  },
+  {
+    id: 'nested',
+    label: 'Nested: census tracts and the block groups inside them',
+    layerIds: ['census-tracts', 'block-groups'],
+    defaultFocusLayer: 'census-tracts',
+    hierarchy: [['census-tracts', 'block-groups']],
+  },
+  {
+    id: 'wells',
+    label: 'Wells: a large layer of 5,673 points, with cities and districts',
+    layerIds: ['wells', 'cities', 'supervisor-districts'],
+    defaultFocusLayer: 'wells',
+    hierarchy: [
+      ['supervisor-districts', 'cities'],
+      ['cities', 'wells'],
+    ],
   },
 ];
+
+/** The parent layer focus.parent goes to from a layer in a scenario, or null. */
+export function parentLayerOf(scenario: ScenarioDef, layerId: string): string | null {
+  return scenario.hierarchy.find(([, child]) => child === layerId)?.[0] ?? null;
+}
+
+/** The child layers of a layer in a scenario, in the order the scenario lists them. */
+export function childLayersOf(scenario: ScenarioDef, layerId: string): string[] {
+  return scenario.hierarchy.filter(([parent]) => parent === layerId).map(([, child]) => child);
+}
+
+/**
+ * Where a layer's decoration files are, under the data root. Decoration depends on the other
+ * layers of the scenario, so a layer used by two scenarios is decorated twice: in its own
+ * folder for the first scenario that lists it, and in a folder per scenario after that. The
+ * snapshot (features.geojson, meta.json) is always in the layer's own folder.
+ */
+export function decorationDir(scenarioId: string, layerId: string): string {
+  const home = SCENARIOS.find((s) => s.layerIds.includes(layerId));
+  return !home || home.id === scenarioId ? layerId : layerId + '/in-' + scenarioId;
+}
 
 export function scenarioDef(id: string | null | undefined): ScenarioDef {
   return SCENARIOS.find((s) => s.id === id) ?? SCENARIOS[0]!;

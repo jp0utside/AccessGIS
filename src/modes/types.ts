@@ -5,6 +5,7 @@
 import type { Announcer } from '../a11y/announcer';
 import type { CommandRegistry } from '../commands/registry';
 import type { CommandId, CommandResult, Fact, InputProfileId } from '../commands/types';
+import type { FeatureId } from '../data/types';
 import type { Binding } from '../input/profiles';
 import type { MapSurface } from '../map/surface';
 import type { MenuController, MenuItemDef } from '../menu/menu';
@@ -28,12 +29,54 @@ export interface InfoPanel {
 
 export const NULL_PANEL: InfoPanel = { show: () => undefined };
 
+/** One line of the list mode's list: a feature, with its place among the others in words. */
+export interface ListItem {
+  id: FeatureId;
+  /** "Belmont Library, Belmont, 1.2 miles south of the previous". */
+  text: string;
+}
+
+export interface ListGroup {
+  id: string;
+  /** The header above the group, or null when the list has no headers. */
+  header: string | null;
+  /** The number of the group's first item in the whole list, starting at 1. */
+  start: number;
+  items: ListItem[];
+}
+
+export interface ListContent {
+  /** "Libraries, in reading order". */
+  title: string;
+  groups: ListGroup[];
+}
+
+/**
+ * (M3) The list beside the map, for the list mode. Like the details panel, the page owns the
+ * elements; a mode only says what the list holds, which item is the current one, and whether
+ * the list, the map or both are shown.
+ */
+export interface ListView {
+  show(content: ListContent | null): void;
+  setCurrent(id: FeatureId | null): void;
+  /** Null: no mode is using the list, so the page shows the map as usual. */
+  setView(view: 'both' | 'list' | 'map' | null): void;
+}
+
+export const NULL_LIST: ListView = {
+  show: () => undefined,
+  setCurrent: () => undefined,
+  setView: () => undefined,
+};
+
 export interface ModeContext {
   session: Session;
   registry: CommandRegistry;
   announcer: Announcer;
   surface: MapSurface;
   panel: InfoPanel;
+  /** (M3) The list beside the map. Only the list mode uses it. */
+  list?: ListView;
   /** The command menu. Its commands are registered while a mode runs. */
   menu: MenuController;
   settings: SettingsStore;
@@ -41,6 +84,18 @@ export interface ModeContext {
   host: HTMLElement;
   /** True when the mode runs inside an embedded map on a page, not on the full-screen stage. */
   embedded: boolean;
+  /**
+   * (M3) Start the mode at this feature of the session's layer, instead of where the mode
+   * would start by itself. Benchmark tasks use it so every mode starts from the same place.
+   * A mode with no feature focus (the focus region) centers itself on the feature.
+   */
+  start?: FeatureId | null;
+}
+
+/** The feature a mode was asked to start at, when it is in the session's layer. */
+export function startFeature(ctx: ModeContext): FeatureId | null {
+  const id = ctx.start;
+  return id !== undefined && id !== null && ctx.session.has(id) ? id : null;
 }
 
 /** How a mode behaves inside an embedded map on a page (AGENTS.md, architecture rule 6). */

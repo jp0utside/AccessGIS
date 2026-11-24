@@ -5,7 +5,7 @@ import path from 'node:path';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import type { IndexFile, NeighborsFile, OrderFile } from '../../src/data/types';
 
-export const MODES = ['focus-region', 'reading-order', 'arrow-picker'] as const;
+export const MODES = ['focus-region', 'reading-order', 'arrow-picker', 'list'] as const;
 export const PROFILES = ['keyboard', 'switch2', 'switch1'] as const;
 export type ModeId = (typeof MODES)[number];
 export type ProfileId = (typeof PROFILES)[number];
@@ -53,9 +53,13 @@ export async function openStage(
     map?: 'on' | 'off';
     verbosity?: string;
     query?: Record<string, string>;
+    scenario?: string;
   } = {},
 ): Promise<void> {
-  const params = new URLSearchParams({ scenario: 'starter', map: options.map ?? 'off' });
+  const params = new URLSearchParams({
+    scenario: options.scenario ?? 'starter',
+    map: options.map ?? 'off',
+  });
   if (options.input) params.set('input', options.input);
   if (options.verbosity) params.set('verbosity', options.verbosity);
   for (const [name, value] of Object.entries(options.query ?? {})) params.set(name, value);

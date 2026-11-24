@@ -14,11 +14,15 @@ import type {
 } from '../commands/types';
 import { layerDef } from '../data/catalog';
 import { ORDER_KINDS } from '../data/types';
-import { secondsText } from '../describe/phrases';
+import { capitalize, secondsText } from '../describe/phrases';
 import { PROFILES } from '../input/profiles';
 import { timingIsOn } from '../input/timing';
 import type { Session } from '../session/session';
 import {
+  LIST_GROUPS,
+  LIST_GROUP_LABELS,
+  LIST_VIEWS,
+  LIST_VIEW_LABELS,
   ORDER_LABELS,
   PATTERN_COMMANDS,
   PATTERN_COMMAND_LABELS,
@@ -33,8 +37,11 @@ export type MenuAct =
   | { type: 'page'; page: string }
   | { type: 'back' }
   | { type: 'close' }
-  /** Change something and stay on the page. The item's new value is read afterwards. */
-  | { type: 'set'; apply(): void }
+  /**
+   * Change something and stay on the page. The item's new value is read afterwards, then
+   * `after`, when the change has a consequence the person should hear.
+   */
+  | { type: 'set'; apply(): void; after?(): string }
   /** Stay on the page and say something. */
   | { type: 'note'; text(): string }
   | { type: 'pin'; target: string };
@@ -66,6 +73,8 @@ export interface MenuDeps {
 export interface ModeMenuHooks {
   /** Commands of the mode, shown first on the main page. */
   items?(): MenuItemDef[];
+  /** True when the running mode exposes a command. The menu only offers those. */
+  exposes?(command: CommandId): boolean;
   /** One-switch scan state, or null when the scan is not in use. */
   scanState?(): 'running' | 'paused' | null;
 }
@@ -73,6 +82,14 @@ export interface ModeMenuHooks {
 const SCAN_MS = [500, 750, 1000, 1500, 2000, 3000, 4000, 6000];
 const JUMP_SHARES = [0.1, 0.25, 0.5, 0.75, 1];
 const SHORT_MS = [0, 100, 200, 300, 500, 750, 1000];
+const ARROW_GROUP_OVER = [0, 1, 4, 6, 8, 12, 16];
+
+/** "Never", "Always" or "Over 8 arrows": when the arrow picker scans in two steps. */
+export function arrowGroupLabel(over: number): string {
+  if (over <= 0) return 'Never';
+  if (over === 1) return 'Always';
+  return 'Over ' + over + ' arrows';
+}
 const LONG_HOLD_MS = [0, 600, 800, 1000, 1500, 2000];
 const MULTI_COUNTS = [0, 2, 3, 4, 5];
 const MULTI_WINDOWS = [500, 1000, 1500, 2000, 3000];
@@ -90,7 +107,7 @@ export function nextOption<T>(options: readonly T[], current: T): T {
 
 const offOr = (ms: number): string => (ms === 0 ? 'Off' : secondsText(ms));
 
-const BUILT_IN_PAGES = ['main', 'layers', 'around', 'settings', 'timing', 'pins'];
+const BUILT_IN_PAGES = ['main', 'layers', 'around', 'children', 'settings', 'timing', 'pins'];
 
 const BACK: MenuItemDef = { id: 'back', label: 'Back', act: { type: 'back' } };
 
@@ -102,6 +119,7 @@ export class MenuController {
   private readonly listeners = new Set<() => void>();
   private readonly extraPages = new Map<string, MenuPage>();
   private hooks: ModeMenuHooks = {};
+  private sessionItems: () => MenuItemDef[] = () => [];
 
   constructor(private readonly deps: MenuDeps) {}
 
@@ -113,6 +131,15 @@ export class MenuController {
   setModeHooks(hooks: ModeMenuHooks | null): void {
     this.hooks = hooks ?? {};
     if (!hooks) this.reset();
+    this.changed();
+  }
+
+  /**
+   * Items the page adds to the main page for as long as they apply, after Help: for example
+   * "Give up the task" while a benchmark task is running.
+   */
+  setSessionItems(items: (() => MenuItemDef[]) | null): void {
+    this.sessionItems = items ?? (() => []);
     this.changed();
   }
 
@@ -137,6 +164,18 @@ export class MenuController {
     this.page = 'main';
     this.index = 0;
     this.trail.length = 0;
+  }
+
+  /**
+   * What Escape does while the menu is open. Escape closes one thing at a time: a page that
+   * was opened from another page goes back to it, and the first page closes the menu. Null
+   * when the menu is closed, which is when Escape leaves the map.
+   */
+  escapeStep(): { command: CommandId; args: CommandArgs } | null {
+    if (!this.isOpenNow) return null;
+    return this.trail.length > 0
+      ? { command: 'menu.select', args: { itemId: BACK.id } }
+      : { command: 'menu.close', args: {} };
   }
 
   // -------------------------------------------------------------------------
@@ -172,6 +211,23 @@ export class MenuController {
         act: { type: 'page', page: 'around' },
       },
       command('inside', 'Inside which zones', 'info.containedBy'),
+      // Zone navigation, in the modes that expose it. Where a zone holds more than one kind of
+      // thing, "Go inside" opens a page to choose which.
+      ...(this.hooks.exposes?.('focus.parent')
+        ? [command('up', 'Go up to the zone this is in', 'focus.parent')]
+        : []),
+      ...(this.hooks.exposes?.('focus.child')
+        ? [
+            this.childChoices().length > 1
+              ? ({
+                  id: 'into',
+                  label: 'Go inside this zone',
+                  pinnable: true,
+                  act: { type: 'page', page: 'children' },
+                } satisfies MenuItemDef)
+              : command('into', 'Go inside this zone', 'focus.child'),
+          ]
+        : []),
       {
         id: 'layer',
         label: 'Change layer',
@@ -196,9 +252,16 @@ export class MenuController {
           ]
         : []),
       command('help', 'Help', 'mode.help'),
+      ...this.sessionItems().map((item) => ({ ...item, pinnable: true })),
       { id: 'close', label: 'Close the menu', act: { type: 'close' } },
       command('leave', embedded ? 'Leave the map' : 'Leave the stage', 'mode.exit'),
     ];
+  }
+
+  /** The child layers that have something inside the focused feature. */
+  private childChoices(): { layerId: string; ids: number[] }[] {
+    const { session } = this.deps;
+    return session.focusId === null ? [] : session.childrenOf(session.focusId);
   }
 
   private settingsItems(): MenuItemDef[] {
@@ -277,6 +340,24 @@ export class MenuController {
         act: set({ cursor: s.cursor === 'large' ? 'standard' : 'large' }),
       },
       {
+        id: 'arrow-groups',
+        label: 'Arrows in two steps, by direction',
+        value: arrowGroupLabel(s.arrowGroupOver),
+        act: set({ arrowGroupOver: nextOption(ARROW_GROUP_OVER, s.arrowGroupOver) }),
+      },
+      {
+        id: 'list-view',
+        label: 'List mode shows',
+        value: LIST_VIEW_LABELS[s.listView],
+        act: set({ listView: nextOption(LIST_VIEWS, s.listView) }),
+      },
+      {
+        id: 'list-groups',
+        label: 'List headers',
+        value: LIST_GROUP_LABELS[s.listGroups],
+        act: set({ listGroups: nextOption(LIST_GROUPS, s.listGroups) }),
+      },
+      {
         id: 'screen',
         label: 'Screen',
         value: s.screenOff ? 'Off' : 'On',
@@ -300,10 +381,20 @@ export class MenuController {
   private timingItems(): MenuItemDef[] {
     const { settings } = this.deps;
     const s = settings.get();
-    const set = (patch: Partial<Settings>): MenuAct => ({
+    const set = (patch: Partial<Settings>, after?: () => string): MenuAct => ({
       type: 'set',
       apply: () => settings.set(patch),
+      ...(after ? { after } : {}),
     });
+    // A multi-press pattern holds every press back until its window closes. Say so plainly.
+    const delayNote = (): string => {
+      const now = settings.get();
+      return now.multiCount >= 2
+        ? 'Each press now waits up to ' +
+            secondsText(now.multiWindowMs) +
+            ' before it acts, to see if more presses follow.'
+        : 'Presses act at once again.';
+    };
     return [
       BACK,
       {
@@ -334,13 +425,28 @@ export class MenuController {
         id: 'presses',
         label: 'Several presses',
         value: s.multiCount === 0 ? 'Off' : s.multiCount + ' presses',
-        act: set({ multiCount: nextOption(MULTI_COUNTS, s.multiCount) }),
+        act: set({ multiCount: nextOption(MULTI_COUNTS, s.multiCount) }, delayNote),
       },
       {
         id: 'presses-within',
         label: 'Presses must come within',
         value: secondsText(s.multiWindowMs),
-        act: set({ multiWindowMs: nextOption(MULTI_WINDOWS, s.multiWindowMs) }),
+        act: set(
+          { multiWindowMs: nextOption(MULTI_WINDOWS, s.multiWindowMs) },
+          s.multiCount >= 2 ? delayNote : undefined,
+        ),
+      },
+      {
+        id: 'presses-delay',
+        label: 'Delay this adds to each press',
+        value: s.multiCount >= 2 ? 'Up to ' + secondsText(s.multiWindowMs) : 'None',
+        act: {
+          type: 'note',
+          text: () =>
+            settings.get().multiCount >= 2
+              ? delayNote()
+              : 'Several presses are off, so presses act at once.',
+        },
       },
       {
         id: 'presses-do',
@@ -382,6 +488,20 @@ export class MenuController {
               id: 'around:' + layerId,
               label: 'Nearby ' + layerDef(layerId).noun.many,
               act: { type: 'command', command: 'info.around', args: { layerId } },
+            })),
+          ],
+        };
+      case 'children':
+        return {
+          title: 'Go inside this zone',
+          pinnedCount: 0,
+          items: [
+            BACK,
+            ...this.childChoices().map((child): MenuItemDef => ({
+              id: 'into:' + child.layerId,
+              label: capitalize(layerDef(child.layerId).noun.many),
+              value: String(child.ids.length),
+              act: { type: 'command', command: 'focus.child', args: { layerId: child.layerId } },
             })),
           ],
         };
@@ -535,7 +655,11 @@ export class MenuController {
       case 'set': {
         act.apply();
         const updated = this.current().items.find((i) => i.id === item.id) ?? item;
-        return this.result(command, 'changed', { item: MenuController.itemFacts(updated) });
+        const note = act.after?.();
+        return this.result(command, 'changed', {
+          item: MenuController.itemFacts(updated),
+          ...(note ? { note } : {}),
+        });
       }
       case 'note':
         return this.result(command, 'note', { note: act.text() });

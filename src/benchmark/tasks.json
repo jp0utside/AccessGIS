@@ -1,0 +1,82 @@
+{
+  "note": "Benchmark tasks (docs/DESIGN.md section 12.2). Each task gives every mode the same start and the same target, so input counts can be compared. Used by the benchmark (npm run benchmark) and by the task runner on the stage. The labels are checked against the data by a test.",
+  "tasks": [
+    {
+      "id": "short-hop",
+      "kind": "A short hop",
+      "scenario": "starter",
+      "layer": "libraries",
+      "start": 1,
+      "startLabel": "RWC Main Downtown Library",
+      "target": 6,
+      "targetLabel": "Belmont Library",
+      "question": "Find Belmont Library, starting from the Redwood City main library downtown."
+    },
+    {
+      "id": "long-hop",
+      "kind": "A long hop across the county",
+      "scenario": "starter",
+      "layer": "libraries",
+      "start": 28,
+      "startLabel": "Westlake Branch Library",
+      "target": 33,
+      "targetLabel": "Menlo Park Library",
+      "question": "Find Menlo Park Library, starting from Westlake Branch Library in Daly City."
+    },
+    {
+      "id": "edge",
+      "kind": "A target at the edge of the map",
+      "scenario": "starter",
+      "layer": "libraries",
+      "start": 18,
+      "startLabel": "CSM Library",
+      "target": 8,
+      "targetLabel": "East Palo Alto Library",
+      "question": "Find East Palo Alto Library, the library farthest east, starting from CSM Library in San Mateo."
+    },
+    {
+      "id": "polygon",
+      "kind": "A polygon target",
+      "scenario": "starter",
+      "layer": "cities",
+      "start": 24,
+      "startLabel": "San Mateo",
+      "target": 53,
+      "targetLabel": "Half Moon Bay",
+      "question": "Find the city of Half Moon Bay, starting from the city of San Mateo."
+    },
+    {
+      "id": "crowded",
+      "kind": "A target inside a crowded area",
+      "scenario": "starter",
+      "layer": "libraries",
+      "start": 10,
+      "startLabel": "Millbrae Library",
+      "target": 24,
+      "targetLabel": "Community Learning Center",
+      "question": "Find the Community Learning Center in South San Francisco, starting from Millbrae Library."
+    },
+    {
+      "id": "unnamed",
+      "kind": "A target with no name (P0)",
+      "scenario": "starter",
+      "layer": "caltrain-stations",
+      "start": 16,
+      "startLabel": "Caltrain station 16",
+      "target": 9,
+      "targetLabel": "Caltrain station 9",
+      "question": "Find Caltrain station 9, in Burlingame, starting from Caltrain station 16, in Redwood City. The stations have no names in the county data."
+    },
+    {
+      "id": "large-layer",
+      "kind": "A target in a large layer",
+      "scenario": "wells",
+      "layer": "wells",
+      "start": 1251,
+      "startLabel": "Well 1251",
+      "target": 453,
+      "targetLabel": "Well 453",
+      "question": "Find Well 453, in Woodside, starting from Well 1251, in Half Moon Bay. The layer has 5,673 wells, which have numbers but no names."
+    }
+  ]
+}

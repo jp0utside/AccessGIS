@@ -38,6 +38,9 @@ const LAYER_STYLE: Record<string, { marker?: string; line?: string }> = {
   'zip-areas': { line: 'short-dot' },
   cities: { line: 'dash' },
   'supervisor-districts': { line: 'long-dash-dot' },
+  'census-tracts': { line: 'dash' },
+  'block-groups': { line: 'short-dot' },
+  wells: { marker: 'circle' },
 };
 
 /** What the last highlight looked like, published on the map container for tests and review. */

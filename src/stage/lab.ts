@@ -11,7 +11,14 @@ import { NullSurface, type MapSurface } from '../map/surface';
 import { MenuController } from '../menu/menu';
 import { createMode } from '../modes';
 import { ModeManager } from '../modes/manager';
-import { NULL_PANEL, type InfoPanel, type Mode, type ModeContext } from '../modes/types';
+import {
+  NULL_LIST,
+  NULL_PANEL,
+  type InfoPanel,
+  type ListView,
+  type Mode,
+  type ModeContext,
+} from '../modes/types';
 import { Session } from '../session/session';
 import { setUpProfiles, type ProfileSession } from '../session/profile-menu';
 import { ProfileStore, profileUrl, type Profile } from '../session/profiles';
@@ -36,6 +43,8 @@ export interface LabOptions {
   embedded: boolean;
   /** The details panel beside the map. */
   panel?: InfoPanel;
+  /** The list beside the map, for the list mode. */
+  list?: ListView;
   settings: Partial<Settings>;
   /** The scenario and mode ids of this page, for profile links. */
   modeId: string;
@@ -43,9 +52,23 @@ export interface LabOptions {
   openProfile?(profile: Profile): void;
   /** The profile named in the page address. */
   profileName?: string | null;
+  /** The layer the focus moves through at the start, instead of the scenario's default. */
+  layerId?: string | null;
+  /** Start the mode at this feature of that layer (docs/DESIGN.md section 12.2). */
+  start?: number | null;
   /** "off" skips the map (the query string "map=off"), for fast checks of the text side. */
   map?: 'on' | 'off';
   onLeave(mode: Mode): void;
+}
+
+/**
+ * Where a mode starts, from the page address: "layer=libraries&start=6" starts on feature 6 of
+ * the libraries layer. Both are optional.
+ */
+export function startFromQuery(params: URLSearchParams): Pick<LabOptions, 'layerId' | 'start'> {
+  const start = params.get('start');
+  const id = start === null || start.trim() === '' ? NaN : Number(start);
+  return { layerId: params.get('layer'), start: Number.isInteger(id) ? id : null };
 }
 
 /** What tests and measurements read: the command log and what was announced. */
@@ -59,6 +82,8 @@ export interface LabProbe {
   focus(): { layerId: string; id: number; label: string } | null;
   mode(): string | null;
   mapState(): string;
+  /** The session recording, when the page has a recorder (the stage does). */
+  recording?(): unknown;
 }
 
 declare global {
@@ -71,6 +96,7 @@ export async function createLab(options: LabOptions): Promise<Lab> {
   const scenario = await loadScenario(options.scenarioId);
   const registry = new CommandRegistry();
   const session = new Session(scenario);
+  if (options.layerId && scenario.layers.has(options.layerId)) session.setLayer(options.layerId);
   const removeCore = registerCoreCommands(registry, session);
   const announcer = getAnnouncer();
   const surface: Lab['surface'] =
@@ -84,9 +110,11 @@ export async function createLab(options: LabOptions): Promise<Lab> {
     surface,
     menu,
     panel: options.panel ?? NULL_PANEL,
+    list: options.list ?? NULL_LIST,
     settings,
     host: options.host,
     embedded: options.embedded,
+    start: options.start ?? null,
   };
   const manager = new ModeManager(ctx, { onLeave: options.onLeave });
 

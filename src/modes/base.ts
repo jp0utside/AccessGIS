@@ -18,6 +18,7 @@ import {
   containedByText,
   describedText,
   layerChangedText,
+  levelText,
   menuText,
   movedText,
   overviewText,
@@ -32,7 +33,11 @@ import type { Settings } from '../session/settings';
 import type { Mode, ModeContext } from './types';
 
 /** Keyboard bindings every mode shares. The stage is an application region and lists them. */
-export function commonKeyboardBindings(options: { zoomKeys: boolean }): Binding[] {
+export function commonKeyboardBindings(options: {
+  zoomKeys: boolean;
+  /** Bind zone navigation: up to the zone a place is in, and into a zone. */
+  zones?: boolean;
+}): Binding[] {
   const k = (input: string, command: CommandId, keyLabel: string, does: string, args = {}) => ({
     profile: 'keyboard' as const,
     input,
@@ -52,6 +57,12 @@ export function commonKeyboardBindings(options: { zoomKeys: boolean }): Binding[
     k('m', 'menu.open', 'M', 'Open the command menu'),
     k('s', 'mode.settings', 'S', 'Open the settings'),
   ];
+  if (options.zones) {
+    bindings.push(
+      k('u', 'focus.parent', 'U', 'Up: to the zone this place is in'),
+      k('i', 'focus.child', 'I', 'In: to the places inside this zone'),
+    );
+  }
   if (options.zoomKeys) {
     bindings.push(
       k('+', 'view.zoom', 'Plus', 'Zoom in', { dir: 'in' }),
@@ -155,7 +166,11 @@ export function helpFromBindings(
     parts.push(text);
   }
   if (profile === 'switch1') parts.push('While scanning is paused, the switch starts it again.');
-  parts.push('Escape: leave the map.');
+  parts.push(
+    context === MENU_CONTEXT
+      ? 'Escape: go back one page, or close the menu.'
+      : 'Escape: leave the map.',
+  );
   return parts.join(' ');
 }
 
@@ -175,6 +190,8 @@ export function announceCore(result: CommandResult, ctx: ModeContext, mode: Mode
       return overviewText(result);
     case 'layerChanged':
       return layerChangedText(result);
+    case 'level':
+      return levelText(result, verbosity);
     case 'view':
       return viewText(result);
     case 'help':
@@ -221,6 +238,21 @@ export function showFeature(
   ctx.panel.show({ kicker, title: feature.label, rows: [...rows, ...facts] });
 }
 
+type Level = Extract<CommandResult, { kind: 'level' }>;
+
+/** The small heading of the details panel after a move up or down the hierarchy. */
+export function levelKicker(result: Level): string {
+  const { position, within } = result;
+  return (
+    capitalize(result.noun.one) +
+    ' ' +
+    position.index +
+    ' of ' +
+    position.total +
+    (within ? ' in ' + within.label : '')
+  );
+}
+
 /** Map feedback for the results of core commands. */
 export function renderCore(result: CommandResult, ctx: ModeContext): void {
   const { surface } = ctx;
@@ -245,6 +277,14 @@ export function renderCore(result: CommandResult, ctx: ModeContext): void {
       surface.clear();
       surface.setFocusLayer(result.layerId);
       surface.fit([ctx.session.layer.order.bbox]);
+      break;
+    case 'level':
+      // Another layer of the hierarchy: draw it, and mark the place the focus went to.
+      surface.clear();
+      surface.setFocusLayer(result.layerId);
+      surface.highlight(result.to);
+      surface.fit([result.to.bbox], { from: result.from.point, to: result.to.point });
+      showFeature(ctx, result.to, levelKicker(result));
       break;
     case 'view':
       if (result.action === 'zoom' && result.dir) surface.zoom(result.dir);
@@ -369,6 +409,7 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
   // The command menu: its commands exist while a mode runs, and the mode adds its own items.
   menu.setModeHooks({
     items: () => mode.menuItems?.() ?? [],
+    exposes: (command) => mode.commands.includes(command),
     scanState: () =>
       settings.get().profile === 'switch1' ? (scanner.paused ? 'paused' : 'running') : null,
   });
@@ -390,6 +431,7 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
     scanner.suspend(true);
     // A press in progress is dropped: its key up will never arrive here.
     presses.reset();
+    scanner.hold(false);
   };
   const onFocusIn = (): void => scanner.suspend(false);
   host.addEventListener('focusout', onFocusOut);
@@ -419,6 +461,13 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
     () => settings.get(),
     (event) => {
       const profile = settings.get().profile;
+      if (event.kind === 'waiting') {
+        // The press is held back until the multi-press window closes. The scan stands still
+        // meanwhile, so the press acts on the item it was made on.
+        scanner.hold(true);
+        return;
+      }
+      scanner.hold(presses.waiting);
       if (event.kind === 'press') {
         runBinding(event.token);
       } else if (event.kind === 'pattern') {
@@ -447,9 +496,14 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
     const token = inputToken(event, profile);
     if (!token) return;
     if (token === EXIT_INPUT) {
-      // Escape always leaves, at once: it is never delayed or dropped by press timing.
+      // Escape acts at once: it is never delayed or dropped by press timing. It closes one
+      // thing at a time (a menu page, then the menu) and leaves the map when nothing is open.
       event.preventDefault();
-      registry.run('mode.exit', {}, { profile, input: token });
+      presses.reset();
+      scanner.hold(false);
+      const step = menu.escapeStep();
+      registry.run(step?.command ?? 'mode.exit', step?.args ?? {}, { profile, input: token });
+      if (step && profile === 'switch1') scanner.restart();
       return;
     }
     if (!isBound(token)) return;
@@ -477,6 +531,8 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
 
   return () => {
     while (undo.length) undo.pop()!();
+    // No mode leaves the session limited to a result list or to the children of a zone.
+    ctx.session.scope = null;
     ctx.surface.clear();
     ctx.panel.show(null);
   };

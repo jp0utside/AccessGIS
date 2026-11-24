@@ -25,6 +25,7 @@ export class CommandRegistry {
   private readonly listeners = new Set<ResultListener>();
   private readonly entries: LogEntry[] = [];
   private readonly dropped: IgnoredPress[] = [];
+  private readonly ignoredListeners = new Set<(press: IgnoredPress) => void>();
   private seq = 0;
 
   constructor(private readonly now: () => number = () => Date.now()) {}
@@ -82,10 +83,16 @@ export class CommandRegistry {
 
   /**
    * Number of commands that came from a physical input since the log was last cleared.
-   * Auto-scan ticks are logged but are not inputs.
+   * Auto-scan ticks are logged but are not inputs. A multi-press pattern is one log entry made
+   * of several presses, and every one of them is counted.
    */
   inputCount(): number {
-    return this.entries.filter((e) => e.source !== null && !e.source.auto).length;
+    let count = 0;
+    for (const e of this.entries) {
+      if (e.source === null || e.source.auto) continue;
+      count += e.source.pattern === 'multi-press' ? (e.source.presses ?? 1) : 1;
+    }
+    return count;
   }
 
   /**
@@ -93,7 +100,15 @@ export class CommandRegistry {
    * (debounce, or shorter than the hold duration). It keeps the count of presses honest.
    */
   noteIgnored(source: InputSource, reason: IgnoredPress['reason']): void {
-    this.dropped.push({ t: this.now(), source, reason });
+    const press: IgnoredPress = { t: this.now(), source, reason };
+    this.dropped.push(press);
+    for (const listener of [...this.ignoredListeners]) listener(press);
+  }
+
+  /** Hear about every dropped press (the session recorder does). */
+  onIgnored(listener: (press: IgnoredPress) => void): () => void {
+    this.ignoredListeners.add(listener);
+    return () => this.ignoredListeners.delete(listener);
   }
 
   get ignored(): readonly IgnoredPress[] {
@@ -111,7 +126,7 @@ export class CommandRegistry {
   }
 
   listenerCount(): number {
-    return this.listeners.size;
+    return this.listeners.size + this.ignoredListeners.size;
   }
 
   private record(

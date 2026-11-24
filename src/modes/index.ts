@@ -2,6 +2,7 @@
 
 import { createArrowPickerMode } from './arrow-picker';
 import { createFocusRegionMode } from './focus-region';
+import { createListMode } from './list';
 import { createReadingOrderMode } from './reading-order';
 import type { Mode, ModeFactory } from './types';
 
@@ -9,6 +10,7 @@ export const MODE_FACTORIES: Record<string, ModeFactory> = {
   'reading-order': createReadingOrderMode,
   'arrow-picker': createArrowPickerMode,
   'focus-region': () => createFocusRegionMode(),
+  list: createListMode,
 };
 
 /** Old mode ids that still arrive in links. Their routes redirect to the new id. */
