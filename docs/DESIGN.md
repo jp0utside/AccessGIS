@@ -116,6 +116,7 @@ interface ModeContext {
   settings: SettingsStore;          // every stage setting (section 11)
   host: HTMLElement;                // the element that holds focus while the mode runs
   embedded: boolean;
+  start?: FeatureId | null;         // (M3) start the mode at this feature (section 12.2)
 }
 
 interface Binding {
@@ -317,22 +318,7 @@ New in Milestone 2:
 - **No dark theme.** It is not designed yet (`docs/UI.md`).
 - **Not built yet:** `focus.parent`, `focus.child`, `filter.set`, `filter.clear`; the narrative pages beyond a placeholder; scoring.
 
-Inputs measured by the task tests (reach Belmont Library from where the mode starts). For one switch the cost is mostly time, so the scan steps that went by are given too; each lasted 0.4 to 1 second in the tests.
-
-| Mode | Keyboard | Two switches | One switch |
-| --- | --- | --- | --- |
-| `focus-region` | 3 | 11 | 3, and 8 scan steps |
-| `reading-order`, reading order | 8 | 8 | 1, and 7 scan steps |
-| `reading-order`, snake order | 9 | 9 | 1, and 8 scan steps |
-| `reading-order`, Hilbert order | 6 | 6 | 1, and 5 scan steps |
-| `arrow-picker` | 21 | 21 | 5, and 16 scan steps |
-
-Reading these numbers:
-
-- Hilbert order is the shortest for this target and reading order costs 2 more inputs, because Belmont is in the eighth cell of ten by rows but the fifth along the curve. Reading order was chosen because it can be followed, not because it is shorter.
-- The arrow picker starts in the far north west (Westlake Branch Library), 5 arrows away from Belmont. Each hop costs the scrolls to the right arrow plus one Select. Milestone 1's direction mode took 2 inputs for the same task, from a different start and with one key per direction; the two are not comparable, and a fair comparison needs tasks with the same start.
-- The focus region count is low because Belmont is near the middle of the map, where the region starts. A target far from the middle will cost more.
-- One switch always needs the fewest presses and the most time.
+Input counts are in `docs/benchmark.md` (section 12.2). The Milestone 2 table that stood here measured each mode from a different start, so its numbers could not be compared; it is kept at the end of that file as history.
 
 ## 10. Milestone 2: what was built
 
@@ -388,19 +374,25 @@ A profile is a named copy of the settings object plus the mode it was saved in (
 - The settings summary shows the profile in use, or "Commute, changed" after a setting was changed, or "Not saved". The address names the profile only while the settings are still the profile's.
 - Nothing about a profile leaves the browser unless the user shares the link.
 
-## 12. Proposed Milestone 3
+## 12. Milestone 3: what was built
 
-Carried over from the Milestone 2 proposal:
+Milestone 3 had two goals: make the measurements fair and get the lab ready for testing with real users; then add the next modes and a larger dataset. It replaced the proposal that stood here.
 
-1. **List flattening mode**: the layer as one ordered list with headings by city, using `order.json` and `containment.json`. The plainest screen reader baseline. The reading order sequence is already the list; this adds the headings and a jump from heading to heading.
-2. **Radar sweep mode**: a bearing sweeps around the focus and announces neighbors as it passes them, with adjustable speed and pause. It can reuse the scan timer and the `adjacent` links.
-3. **Zone navigation**: `focus.parent` and `focus.child`, to go from a city to the libraries inside it and back. The command menu's "Inside which zones" result is the natural place to start a `focus.parent`.
-4. **A second scenario with a large layer** (for example Building Footprints), to show the record limit for real, to test the "too large to decorate" path, and to see whether arrows and cells still work with thousands of features.
-5. **A first pass with a real screen reader** (VoiceOver and NVDA) and, if possible, a real switch, on all three modes, and fixes from it. Auto-scan with speech needs the most attention: announcements may need to be shorter, or the scan may need to wait for speech to end.
+### 12.1 Two fixes from review
 
-New, from this milestone:
+- **Escape closes one layer at a time** (section 2.1 and section 3).
+- **Multi-press patterns hold back their presses** (section 11.1).
 
-6. **Tasks with a common start**, so input counts can be compared across modes, and a time measure beside the input count for one switch.
-7. **A way to reduce arrows** where a feature has many neighbors (group by direction, or only the longest shared borders first).
-8. **A dark theme**, once it is designed.
-9. **Scoring and the compatibility grid** on the narrative pages, from the measured counts.
+### 12.2 Fair measurement
+
+The Milestone 2 input counts could not be compared across modes, because each mode started from a different place.
+
+- **Benchmark tasks** are data: `src/benchmark/tasks.json`, read through `src/benchmark/tasks.ts`. Each task has an id, a kind, a scenario, a layer, a start feature, a target feature and the question it stands for. The start and target labels are in the file for people who read it, and a test checks them against the data. The file lives in `src/` and not in `tests/` because the task runner on the stage reads it too (section 12.3).
+- **The six starter tasks:** a short hop (Redwood City main library to Belmont Library), a long hop across the county (Westlake Branch in Daly City to Menlo Park Library), a target at the edge of the map (CSM Library to East Palo Alto Library), a polygon target (the city of San Mateo to the city of Half Moon Bay, which passes the unincorporated area with 25 neighbors), a target inside a crowded area (Millbrae Library to the Community Learning Center in South San Francisco) and a P0 target (Caltrain station 16 to Caltrain station 9, which have no names).
+- **Every mode can be started at a feature.** `ModeContext.start` (an optional field) names a feature of the session's layer. Reading order starts on that place, inside its cell, at the feature level. The arrow picker starts on it. The focus region has no feature focus, so its region starts centered on it. An unknown id is ignored and the mode starts where it would by itself. On a stage or an example page the address gives it: `layer=<layer id>&start=<feature id>`. `layer` alone sets the focus layer.
+- **The benchmark** (`tests/benchmark/`) finds, for each task, mode, order setting and input profile, the cheapest path the mode offers, plays it key by key on the real mode in the unit test harness, and reads the counts from the command log. Reading order compares stepping forward, stepping back, and going out to the cells and in again. The arrow picker takes the cheapest chain of arrows, where the cost of an arrow is the scrolling to reach it plus one Select. The focus region has no structure to plan on, so every plan of the shape "resize, move along one axis, move along the other, list, step to the result" that puts the target in the region is played, and the cheapest is kept.
+- **What is recorded:** inputs (physical presses), scan steps that went by, and for one switch the total time at the default scan speed. The time is computed from the scan steps (steps times 1.5 seconds, plus one scan time when the task starts by waiting, because the first item waits twice as long); the benchmark checks the formula against the scan timer on a fake clock. Presses count as instant.
+- **A task is done when the target has the focus and stays there.** With one switch in a mode where the scan moves the focus (reading order, the list), the last press is the one that stops the scan on the target.
+- **The focus region's live query is answered from the snapshot** in the benchmark, so the table is the same on every run.
+- **The table** is `docs/benchmark.md`. `npm run benchmark` writes it; `npm test` runs the same code and fails when the file no longer matches what the modes do. It is never edited by hand. The Milestone 2 Belmont table is at the end of that file as history.
+
