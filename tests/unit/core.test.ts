@@ -365,6 +365,7 @@ describe('input profiles', () => {
       jumpShare: 0.3,
       scanMs: 900,
       cursor: 'large',
+      arrowGroupOver: 4,
       pinned: ['where', 'describe'],
       debounceMs: 250,
       holdMs: 120,

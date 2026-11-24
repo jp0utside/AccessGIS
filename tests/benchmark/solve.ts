@@ -6,7 +6,14 @@
 import { vi } from 'vitest';
 import type { BenchmarkTask } from '../../src/benchmark/tasks';
 import type { CommandResult, InputProfileId } from '../../src/commands/types';
-import type { Direction8, FeatureId, IndexEntry, OrderKind } from '../../src/data/types';
+import {
+  DIRECTIONS,
+  type Direction8,
+  type FeatureId,
+  type IndexEntry,
+  type OrderKind,
+} from '../../src/data/types';
+import { bearingDirection } from '../../src/describe/phrases';
 import { createArrowPickerMode } from '../../src/modes/arrow-picker';
 import {
   REGION_MAX_WIDTH_M,
@@ -290,20 +297,64 @@ const offered = (d: Driver): FeatureId | null => {
   return r?.kind === 'candidate' ? r.target.id : null;
 };
 
+/**
+ * Where an arrow sits when a place is scanned in two steps: the position of its direction
+ * among the directions that have arrows, and its position among that direction's arrows.
+ */
+function groupPlace(d: Driver, at: FeatureId, index: number) {
+  const list = arrowsOf(d, at);
+  const directions = DIRECTIONS.filter((dir) =>
+    list.some((link) => bearingDirection(link.bearingDeg) === dir),
+  );
+  const direction = bearingDirection(list[index]!.bearingDeg);
+  const inGroup = list.filter((link) => bearingDirection(link.bearingDeg) === direction);
+  return {
+    direction,
+    group: directions.indexOf(direction),
+    place: inGroup.indexOf(list[index]!),
+  };
+}
+
 export async function solveArrowPicker(d: Driver): Promise<string> {
   const keyboard = d.profile === 'keyboard';
-  const chain = cheapestArrows(d, d.focusId!, d.task.target, (index, count) =>
+  const over = d.h.ctx.settings.get().arrowGroupOver;
+  /** True when the mode scans this place in two steps (switch profiles, many arrows). */
+  const twoStep = (at: FeatureId): boolean =>
+    !keyboard && over > 0 && arrowsOf(d, at).length > over;
+  const chain = cheapestArrows(d, d.focusId!, d.task.target, (index, count, at) => {
     // A keyboard can scroll either way round; switches and the scan only go clockwise.
-    keyboard ? Math.min(index + 1, count - index) + 1 : index + 2,
-  );
+    if (keyboard) return Math.min(index + 1, count - index) + 1;
+    if (!twoStep(at)) return index + 2;
+    // To the direction, Select, on to the arrow (the first is on offer at once), Select.
+    const { group, place } = groupPlace(d, at, index);
+    return group + 1 + 1 + place + 1;
+  });
+  let grouped = 0;
   for (const next of chain) {
-    const list = arrowsOf(d, d.focusId!);
+    const at = d.focusId!;
+    const list = arrowsOf(d, at);
     const index = list.findIndex((link) => link.id === next);
+    if (twoStep(at)) {
+      grouped++;
+      const { direction } = groupPlace(d, at, index);
+      d.seek(() => {
+        const r = d.lastResult();
+        return r?.kind === 'arrowGroup' && r.direction === direction;
+      });
+      d.select();
+      d.seek(() => offered(d) === next);
+      d.select();
+      continue;
+    }
     const backwards = keyboard && list.length - index < index + 1;
     d.seek(() => offered(d) === next, backwards ? 'ArrowLeft' : undefined);
     d.select();
   }
-  return chain.length + (chain.length === 1 ? ' arrow' : ' arrows');
+  return (
+    chain.length +
+    (chain.length === 1 ? ' arrow' : ' arrows') +
+    (grouped ? ', ' + grouped + ' chosen in two steps' : '')
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -442,10 +493,20 @@ export const VARIANTS: Variant[] = [
     solve: solveReadingOrder,
   },
   {
+    // The default: with switches, a place with more than 8 arrows is scanned in two steps.
     id: 'arrow-picker',
     mode: 'arrow-picker',
-    label: 'Arrow picker',
+    label: 'Arrow picker, two steps over ' + DEFAULT_SETTINGS.arrowGroupOver + ' arrows',
     orders: null,
+    make: () => createArrowPickerMode(),
+    solve: solveArrowPicker,
+  },
+  {
+    id: 'arrow-picker-one-step',
+    mode: 'arrow-picker',
+    label: 'Arrow picker, one step',
+    orders: null,
+    settings: { arrowGroupOver: 0 },
     make: () => createArrowPickerMode(),
     solve: solveArrowPicker,
   },

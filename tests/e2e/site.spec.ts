@@ -234,6 +234,32 @@ test.describe('test stage', () => {
     expect(await probe.focus(page)).toMatchObject({ layerId: 'cities', label: 'Belmont' });
   });
 
+  test('two switches: a place with many arrows is scanned by direction first', async ({ page }) => {
+    await openStage(page, 'arrow-picker', {
+      input: 'switch2',
+      query: { layer: 'cities', start: '55' },
+    });
+    await expect(page.getByTestId('panel')).toContainText('Arrows25');
+    await page.keyboard.press('Space');
+    await expect(page.getByTestId('caption')).toHaveText('North, 8 places. Direction 1 of 6.');
+    await expect(page.getByTestId('panel')).toContainText('Direction 1 of 6');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('caption')).toHaveText(/Arrow 1 of 8 to the north\.$/);
+    await page.keyboard.press('Enter');
+    expect((await probe.lastResult(page))?.kind).toBe('moved');
+    expect(await probe.inputCount(page)).toBe(3);
+    // The setting is in the menu and in the address.
+    await page.getByTestId('menu').getByRole('button', { name: 'Settings' }).click();
+    await page
+      .getByTestId('menu')
+      .getByRole('button', { name: 'Arrows in two steps, by direction' })
+      .click();
+    await expect(page).toHaveURL(/group=12/);
+    await expect(page.getByTestId('caption')).toHaveText(
+      'Arrows in two steps, by direction: Over 12 arrows.',
+    );
+  });
+
   test('typing in the controls does not drive the map', async ({ page }) => {
     await openStage(page, 'arrow-picker');
     await page.getByLabel('Screen off').focus();

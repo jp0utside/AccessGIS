@@ -140,6 +140,30 @@ export function candidateText(result: Candidate, verbosity: Verbosity): string {
     result.index +
     ' of ' +
     result.total +
+    (result.group ? ' to the ' + directionWord(result.group) : '') +
+    '.'
+  );
+}
+
+type ArrowGroup = Extract<CommandResult, { kind: 'arrowGroup' }>;
+
+/**
+ * Step 1 of two-step arrow scanning: "North, 3 places. Direction 1 of 5."
+ * At the full level the places are named.
+ */
+export function arrowGroupText(result: ArrowGroup, verbosity: Verbosity): string {
+  const word = capitalize(directionWord(result.direction));
+  if (verbosity === 'brief') return word + ', ' + result.count;
+  const places = result.count === 1 ? '1 place' : result.count + ' places';
+  return (
+    word +
+    ', ' +
+    places +
+    (verbosity === 'full' ? ': ' + joinList(result.names) : '') +
+    '. Direction ' +
+    result.index +
+    ' of ' +
+    result.total +
     '.'
   );
 }

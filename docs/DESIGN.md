@@ -243,7 +243,15 @@ Replaces Milestone 1's `direction`, which jumped to the nearest feature in a com
 - **Bindings.** Keyboard: Right or Down arrow, or Space, for the next arrow; Left or Up for the previous one; Enter to go. Tab itself is never bound (section 3), so the "Tab-style" scroll is Space. Two switches: one scrolls, one goes. One switch: the scan scrolls, the switch goes.
 - **Menu stop.** With a switch profile the scroll has one more stop after the last arrow, "Command menu"; Select there opens the menu. Keyboard users press M and have arrows only.
 - **Yellow marks one thing.** With no arrow on offer the focused feature has the focus mark. While an arrow is on offer the cursor is on its target, and the focused feature rests in ink (solid ink, thin ink ring). `docs/UI.md` states the same rule: one yellow item at a time.
-- The mode starts at the first feature of the layer's order. The view fits the focus and every place an arrow leads to.
+- The mode starts at the first feature of the layer's order, or at the feature it was asked to start at (section 12.2). The view fits the focus and every place an arrow leads to.
+- **Two-step scanning** (Milestone 3). With a switch profile, a place with more arrows than the `arrowGroupOver` setting (default 8) is scanned in two steps.
+  - Step 1 scans the compass directions that have arrows, clockwise from north: "North, 8 places. Direction 1 of 6." Every arrow of the direction on offer is drawn thick, the panel lists the places, and the place you are at keeps the focus mark, because no single place is on offer. The stop after the last direction is "Command menu", as before.
+  - Select on a direction opens it. Step 2 scans the arrows of that direction, and the first one is on offer at once: "North, 2.4 miles: Woodside. Arrow 1 of 8 to the north." Select goes there. The stop after the last arrow of the direction is "Back to the directions"; Select there returns to step 1, on the direction that was open.
+  - The direction of an arrow is the compass word for its precomputed bearing, so the groups need no geometry at run time.
+  - A keyboard scrolls every arrow directly, as before: two steps would only add a press where either way round is one key.
+  - The setting has the values Never, Always, and over 4, 6, 8, 12 or 16 arrows. It is in the settings object, in profiles and in the URL (`group`). Changing it, or the input profile, starts the scroll again.
+  - The mode added no command: `arrow.next`, `arrow.prev` and `arrow.go` do both steps. There is one new result kind, `arrowGroup`, and `candidate` results carry `group` in step 2.
+  - For the unincorporated area with 25 neighbors the scan goes from up to 25 stops to at most 6 directions and then at most 8 arrows. In the benchmark's polygon task this takes two switches from 23 presses to 17, and one switch from 33 seconds to 22.5 seconds at the cost of one more press (`docs/benchmark.md`).
 
 ## 6. Site structure
 
@@ -286,7 +294,7 @@ The default focus layer of `starter` is Libraries. `layer.next` (L on the keyboa
 - **Map layers are ink only** and differ by shape, never by color: circle, square and triangle markers for the three point layers; short dots, dashes and long dash-dots for the three zone layers. Diamonds are kept for neighbors on offer in the arrow picker. The plain background (no basemap key) is white.
 - **Cursor size** (S6) is a setting: `large` thickens the page focus (6 px outline, 4 px away) and scales the map marks by 1.5.
 - **Details panel.** A card beside the map that shows in text what the map shows in marks. The arrow picker uses it for the preview and for the full information on landing.
-- **Settings in the URL.** Every setting has a parameter and is left out when it is at its default (the input profile and verbosity are always written): `input`, `verbosity`, `screen=off`, `order`, `motion=off`, `jump`, `scan`, `cursor`, `pin`, `debounce`, `hold`, `longhold`, `longholddo`, `presses`, `presseswithin`, `pressesdo`, and `profile` for the name of the profile in use. Values are checked on the way in: numbers are clamped and unknown choices are dropped.
+- **Settings in the URL.** Every setting has a parameter and is left out when it is at its default (the input profile and verbosity are always written): `input`, `verbosity`, `screen=off`, `order`, `motion=off`, `jump`, `scan`, `cursor`, `group` (Milestone 3), `pin`, `debounce`, `hold`, `longhold`, `longholddo`, `presses`, `presseswithin`, `pressesdo`, and `profile` for the name of the profile in use. Values are checked on the way in: numbers are clamped and unknown choices are dropped.
 
 ## 9. Known limits after Milestone 2
 
@@ -310,7 +318,7 @@ New in Milestone 2:
 - **Press patterns apply to inputs the mode uses in its current context.** A key with no binding is not timed and cannot start a pattern.
 - **Naming a profile needs typing.** The name field is for keyboard and pointer users. A switch user saves from the menu and gets "Profile 1", "Profile 2".
 - **Settings rows only step forward.** Select moves a setting to its next value and wraps; there is no "previous value".
-- **The arrow picker can show many arrows.** One unincorporated area has 25 neighbors. Scrolling to the right one is slow, most of all with one switch.
+- **The arrow picker can show many arrows.** One unincorporated area has 25 neighbors. With switches it is now scanned in two steps (section 5.3). A keyboard still scrolls all 25, and the map still draws all 25.
 - **Around uses label points for areas**, so "nearest zip code area" can differ from the area whose edge is nearest.
 - **Bridge links are untested on real data**: the starter layers need none.
 - **Movement sensitivity is measured when the step starts.** If the view is still moving from the step before, the distance is measured on the old view.
@@ -359,7 +367,7 @@ Press timing is treated as an ability, like sight or reach. A press interpreter 
 
 ### 11.2 One settings object
 
-Every stage setting is one object (`Settings` in `src/session/settings.ts`): input profile, verbosity, screen off, order, map motion, the long-move share, the scan time, cursor size, pinned commands, and the seven press timing values. `sanitizeSettings()` makes any input into valid settings (numbers clamped, unknown choices replaced by the default), and it is used for the URL, for stored profiles and for every change.
+Every stage setting is one object (`Settings` in `src/session/settings.ts`): input profile, verbosity, screen off, order, map motion, the long-move share, the scan time, cursor size, the limit for two-step arrows (`arrowGroupOver`, Milestone 3), pinned commands, and the seven press timing values. `sanitizeSettings()` makes any input into valid settings (numbers clamped, unknown choices replaced by the default), and it is used for the URL, for stored profiles and for every change.
 
 All of it can be changed from the command menu's Settings and Press timing pages with any input profile. The stage bar keeps quick controls for the input profile, verbosity, screen off and scan speed.
 
@@ -409,4 +417,8 @@ For hand tests with a screen reader (VoiceOver, NVDA) and real switches. `docs/T
 - **A recording survives a change of mode.** Every mode has its own route, so a session over several modes is several page loads. The recording is kept in the tab's `sessionStorage` (key `map-lab.recording.v1`), written when a task ends, when recording stops and when the page is left, and picked up by the next stage. Storage access is guarded as for profiles; if the browser will not keep it, the card says to save before leaving the page. Discard removes it; so does closing the tab.
 - **In the address:** `task=<task id>` picks a task and puts the mode at its start; `record=on` turns recording on unless a recording is already there. The mode selector keeps both.
 - The command menu got `setSessionItems()`: items the page adds after Help for as long as they apply. The mode contract did not change.
+
+### 12.4 Fewer arrows where a feature has many neighbors
+
+Two-step scanning in the arrow picker: section 5.3. The benchmark measures the arrow picker twice, with the default limit of 8 and with two-step scanning off.
 

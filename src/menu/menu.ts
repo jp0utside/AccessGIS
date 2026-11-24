@@ -76,6 +76,14 @@ export interface ModeMenuHooks {
 const SCAN_MS = [500, 750, 1000, 1500, 2000, 3000, 4000, 6000];
 const JUMP_SHARES = [0.1, 0.25, 0.5, 0.75, 1];
 const SHORT_MS = [0, 100, 200, 300, 500, 750, 1000];
+const ARROW_GROUP_OVER = [0, 1, 4, 6, 8, 12, 16];
+
+/** "Never", "Always" or "Over 8 arrows": when the arrow picker scans in two steps. */
+export function arrowGroupLabel(over: number): string {
+  if (over <= 0) return 'Never';
+  if (over === 1) return 'Always';
+  return 'Over ' + over + ' arrows';
+}
 const LONG_HOLD_MS = [0, 600, 800, 1000, 1500, 2000];
 const MULTI_COUNTS = [0, 2, 3, 4, 5];
 const MULTI_WINDOWS = [500, 1000, 1500, 2000, 3000];
@@ -301,6 +309,12 @@ export class MenuController {
         label: 'Cursor size',
         value: s.cursor === 'large' ? 'Large' : 'Standard',
         act: set({ cursor: s.cursor === 'large' ? 'standard' : 'large' }),
+      },
+      {
+        id: 'arrow-groups',
+        label: 'Arrows in two steps, by direction',
+        value: arrowGroupLabel(s.arrowGroupOver),
+        act: set({ arrowGroupOver: nextOption(ARROW_GROUP_OVER, s.arrowGroupOver) }),
       },
       {
         id: 'screen',

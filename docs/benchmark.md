@@ -46,32 +46,38 @@ command log.
 | `short-hop` | Reading order | Reading order | 2 | 3 | 4 | 0 | 0 s |
 | `short-hop` | Reading order | Snake | 1 | 4 | 4 | 1 | 1.5 s |
 | `short-hop` | Reading order | Hilbert curve | 2 | 2 | 1 | 2 | 4.5 s |
-| `short-hop` | Arrow picker | Any | 5 | 11 | 2 | 9 | 15 s |
+| `short-hop` | Arrow picker, two steps over 8 arrows | Any | 5 | 11 | 2 | 9 | 15 s |
+| `short-hop` | Arrow picker, one step | Any | 5 | 11 | 2 | 9 | 15 s |
 | `long-hop` | Focus region | Any | 14 | 30 | 14 | 16 | 25.5 s |
 | `long-hop` | Reading order | Reading order | 4 | 15 | 4 | 12 | 18 s |
 | `long-hop` | Reading order | Snake | 6 | 13 | 4 | 10 | 15 s |
 | `long-hop` | Reading order | Hilbert curve | 7 | 10 | 4 | 7 | 10.5 s |
-| `long-hop` | Arrow picker | Any | 17 | 17 | 8 | 9 | 15 s |
+| `long-hop` | Arrow picker, two steps over 8 arrows | Any | 17 | 17 | 8 | 9 | 15 s |
+| `long-hop` | Arrow picker, one step | Any | 17 | 17 | 8 | 9 | 15 s |
 | `edge` | Focus region | Any | 7 | 21 | 13 | 8 | 13.5 s |
 | `edge` | Reading order | Reading order | 8 | 9 | 4 | 6 | 9 s |
 | `edge` | Reading order | Snake | 4 | 5 | 1 | 5 | 9 s |
 | `edge` | Reading order | Hilbert curve | 6 | 9 | 4 | 6 | 9 s |
-| `edge` | Arrow picker | Any | 10 | 10 | 4 | 6 | 10.5 s |
+| `edge` | Arrow picker, two steps over 8 arrows | Any | 10 | 10 | 4 | 6 | 10.5 s |
+| `edge` | Arrow picker, one step | Any | 10 | 10 | 4 | 6 | 10.5 s |
 | `polygon` | Focus region | Any | 7 | 20 | 12 | 8 | 13.5 s |
 | `polygon` | Reading order | Reading order | 6 | 7 | 1 | 7 | 12 s |
 | `polygon` | Reading order | Snake | 6 | 9 | 1 | 9 | 15 s |
 | `polygon` | Reading order | Hilbert curve | 4 | 15 | 4 | 12 | 18 s |
-| `polygon` | Arrow picker | Any | 15 | 23 | 2 | 21 | 33 s |
+| `polygon` | Arrow picker, two steps over 8 arrows | Any | 15 | 17 | 3 | 14 | 22.5 s |
+| `polygon` | Arrow picker, one step | Any | 15 | 23 | 2 | 21 | 33 s |
 | `crowded` | Focus region | Any | 6 | 14 | 6 | 8 | 13.5 s |
 | `crowded` | Reading order | Reading order | 4 | 13 | 4 | 10 | 15 s |
 | `crowded` | Reading order | Snake | 2 | 2 | 1 | 2 | 4.5 s |
 | `crowded` | Reading order | Hilbert curve | 9 | 10 | 1 | 10 | 16.5 s |
-| `crowded` | Arrow picker | Any | 4 | 11 | 4 | 7 | 12 s |
+| `crowded` | Arrow picker, two steps over 8 arrows | Any | 4 | 11 | 4 | 7 | 12 s |
+| `crowded` | Arrow picker, one step | Any | 4 | 11 | 4 | 7 | 12 s |
 | `unnamed` | Focus region | Any | 7 | 15 | 7 | 8 | 13.5 s |
 | `unnamed` | Reading order | Reading order | 7 | 13 | 4 | 10 | 15 s |
 | `unnamed` | Reading order | Snake | 6 | 12 | 4 | 9 | 13.5 s |
 | `unnamed` | Reading order | Hilbert curve | 8 | 11 | 4 | 8 | 12 s |
-| `unnamed` | Arrow picker | Any | 5 | 5 | 2 | 3 | 6 s |
+| `unnamed` | Arrow picker, two steps over 8 arrows | Any | 5 | 5 | 2 | 3 | 6 s |
+| `unnamed` | Arrow picker, one step | Any | 5 | 5 | 2 | 3 | 6 s |
 
 ## The paths taken
 
@@ -83,32 +89,38 @@ The route behind each number, so a result that looks odd can be checked by hand.
 | `short-hop` | Reading order | Reading order | back through the places | menu, back to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward |
 | `short-hop` | Reading order | Snake | back through the places | menu, back to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward |
 | `short-hop` | Reading order | Hilbert curve | forward through the places | forward through the places | forward through the places |
-| `short-hop` | Arrow picker | Any | 2 arrows | 2 arrows | 2 arrows |
+| `short-hop` | Arrow picker, two steps over 8 arrows | Any | 2 arrows | 2 arrows | 2 arrows |
+| `short-hop` | Arrow picker, one step | Any | 2 arrows | 2 arrows | 2 arrows |
 | `long-hop` | Focus region | Any | 2 bigger; 4 E, 3 S; list; step to the result | 2 bigger; 4 E, 3 S; list; step to the result | 2 bigger; 4 E, 3 S; list; step to the result |
 | `long-hop` | Reading order | Reading order | back through the places | menu, back to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward |
 | `long-hop` | Reading order | Snake | out to the cells, to the cell after, in, back | menu, back to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward |
 | `long-hop` | Reading order | Hilbert curve | out to the cells, to the cell after, in, back | menu, back to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward |
-| `long-hop` | Arrow picker | Any | 8 arrows | 8 arrows | 8 arrows |
+| `long-hop` | Arrow picker, two steps over 8 arrows | Any | 8 arrows | 8 arrows | 8 arrows |
+| `long-hop` | Arrow picker, one step | Any | 8 arrows | 8 arrows | 8 arrows |
 | `edge` | Focus region | Any | 2 bigger; 3 E; list; step to the result | no resize; 8 E, 3 S; list; step to the result | no resize; 8 E, 3 S; list; step to the result |
 | `edge` | Reading order | Reading order | out to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward |
 | `edge` | Reading order | Snake | out to the cells, to the cell, in, forward | forward through the places | forward through the places |
 | `edge` | Reading order | Hilbert curve | out to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward |
-| `edge` | Arrow picker | Any | 4 arrows | 4 arrows | 4 arrows |
+| `edge` | Arrow picker, two steps over 8 arrows | Any | 4 arrows | 4 arrows | 4 arrows |
+| `edge` | Arrow picker, one step | Any | 4 arrows | 4 arrows | 4 arrows |
 | `polygon` | Focus region | Any | 1 bigger; 2 W, 2 S; list; step to the result | no resize; 5 S, 5 W; list; step to the result | no resize; 5 S, 5 W; list; step to the result |
 | `polygon` | Reading order | Reading order | out to the cells, to the cell after, in, back | forward through the places | forward through the places |
 | `polygon` | Reading order | Snake | out to the cells, to the cell after, in, back | forward through the places | forward through the places |
 | `polygon` | Reading order | Hilbert curve | out to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward |
-| `polygon` | Arrow picker | Any | 2 arrows | 2 arrows | 2 arrows |
+| `polygon` | Arrow picker, two steps over 8 arrows | Any | 2 arrows | 2 arrows, 1 chosen in two steps | 2 arrows, 1 chosen in two steps |
+| `polygon` | Arrow picker, one step | Any | 2 arrows | 2 arrows | 2 arrows |
 | `crowded` | Focus region | Any | no resize; 3 N; list; step to the result | no resize; 3 N; list; step to the result | no resize; 3 N; list; step to the result |
 | `crowded` | Reading order | Reading order | out to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward |
 | `crowded` | Reading order | Snake | forward through the places | forward through the places | forward through the places |
 | `crowded` | Reading order | Hilbert curve | out to the cells, to the cell, in, forward | forward through the places | forward through the places |
-| `crowded` | Arrow picker | Any | 2 arrows | 4 arrows | 4 arrows |
+| `crowded` | Arrow picker, two steps over 8 arrows | Any | 2 arrows | 4 arrows | 4 arrows |
+| `crowded` | Arrow picker, one step | Any | 2 arrows | 4 arrows | 4 arrows |
 | `unnamed` | Focus region | Any | 1 bigger; 2 W, 2 N; list; step to the result | 3 bigger; no move; list; step to the result | 3 bigger; no move; list; step to the result |
 | `unnamed` | Reading order | Reading order | back through the places | menu, back to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward |
 | `unnamed` | Reading order | Snake | out to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward |
 | `unnamed` | Reading order | Hilbert curve | out to the cells, to the cell after, in, back | menu, back to the cells, to the cell, in, forward | menu, back to the cells, to the cell, in, forward |
-| `unnamed` | Arrow picker | Any | 2 arrows | 2 arrows | 2 arrows |
+| `unnamed` | Arrow picker, two steps over 8 arrows | Any | 2 arrows | 2 arrows | 2 arrows |
+| `unnamed` | Arrow picker, one step | Any | 2 arrows | 2 arrows | 2 arrows |
 
 ## History: the Milestone 2 table
 

@@ -224,6 +224,22 @@ export type CommandResult =
       bearingDeg: number;
       index: number;
       total: number;
+      /**
+       * Set in two-step scanning: the arrow is one of the arrows of this compass group, and
+       * index and total count inside the group.
+       */
+      group?: Direction8;
+    })
+  | (Base & {
+      // Two-step arrow scanning, step 1: a compass direction that has arrows.
+      kind: 'arrowGroup';
+      direction: Direction8;
+      /** How many arrows point this way. */
+      count: number;
+      /** The places they lead to, clockwise. */
+      names: string[];
+      index: number;
+      total: number;
     })
   | (Base & {
       kind: 'region';
