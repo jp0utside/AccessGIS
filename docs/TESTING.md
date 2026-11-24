@@ -38,6 +38,8 @@ Then, on the stage:
 | A target inside a crowded area | Find the Community Learning Center in South San Francisco, starting from Millbrae Library. |
 | A target with no name | Find Caltrain station 9, in Burlingame, starting from Caltrain station 16, in Redwood City. |
 
+A seventh task, "A target in a large layer", is in the wells scenario (5,673 wells): use `scenario=wells&task=large-layer` in place of `scenario=starter&task=short-hop`. Try it last, and give up when it stops being useful: how long that took is the result.
+
 Run at least the short hop, the long hop and the polygon target in every mode. `docs/benchmark.md` has the best case for each task, mode and input, to compare with afterwards. Do not look at it first.
 
 ## What to note

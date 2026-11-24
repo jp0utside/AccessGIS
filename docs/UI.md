@@ -46,6 +46,10 @@ The chosen look for the lab, from the design canvas "AccessGIS interface options
 
 **Scenario chip.** Pill with a 1.5 px solid border.
 
+**List (Milestone 3, the list mode).** A card to the left of the map frame on the stage, above it on an example page. Title in Space Grotesk 700 at 18 px; group headers as `h3` at 15 px with a thin `--grid-dot` line under them; numbered items in Lexend. The current item wears S1 (yellow fill, near-black text, 5 px near-black base line, 2 px near-black border) and is kept in the middle of the list. The mark must not change the size of the line, so no bold: in a list of thousands of lines a change of size makes the browser lay the whole list out again on every step. Not designed on the canvas; built from the existing tokens.
+
+**Test session card (Milestone 3).** A card at the end of the stage's side column: "Record this session" (a button with `aria-pressed`, tint fill while on), the task list, the question in Lexend 600, Start and Give up, a note field, and the save buttons with the summary in a read-only text area. Unavailable buttons are dashed and quiet. Not designed on the canvas; built from the existing tokens.
+
 ## Focus and scan highlight (one standard everywhere)
 
 Follows the GOV.UK and NHS.UK approach: yellow and black together, so it shows on light and dark ground, at least 3 px thick (meets WCAG 1.4.11 and 2.4.13). Keyboard focus and the switch scan cursor look the same.
