@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Option B alternatives: mode selector, tabs, focus</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&amp;family=Lexend:wght@400;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#13213C}a:hover{color:#2B4FB3}
+button{font:inherit;color:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 1280px; height: 1760px; box-sizing: border-box; background-color: #FFFFFF; background-image: radial-gradient(#C9D3E6 1px, transparent 1px); background-size: 20px 20px; color: #13213C; font-family: 'Lexend', system-ui, sans-serif; font-size: 16px; line-height: 1.5; padding: 40px 48px; display: flex; flex-direction: column; gap: 28px">
+
+  <div>
+    <h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 34px; letter-spacing: -0.02em">Alternatives for option B</h1>
+    <p style="margin: 4px 0 0; color: #44506A">Same ink, tint and marker. Mix and match one of each.</p>
+  </div>
+
+  <section aria-labelledby="h-modes" style="border: 2px solid #13213C; border-radius: 18px; background: #FFFFFF; padding: 20px 24px; display: flex; flex-direction: column; gap: 18px">
+    <h2 id="h-modes" style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 22px">Mode selector</h2>
+
+    <div style="display: flex; gap: 24px; align-items: center; border-bottom: 1.5px dashed #C9D3E6; padding-bottom: 16px">
+      <div style="width: 220px; flex-shrink: 0"><div style="font-family: 'Space Grotesk', sans-serif; font-weight: 700">M1 · Underline</div><div style="font-size: 14px; color: #44506A">Current. Lightest weight.</div></div>
+      <div style="display: flex; gap: 22px; align-items: center">
+        <a href="#" style="text-decoration: none; font-weight: 600; padding: 4px 2px">Reading order</a>
+        <a href="#" aria-current="page" style="text-decoration: none; font-weight: 600; padding: 4px 2px; border-bottom: 4px solid #13213C; border-radius: 2px">Arrow picker</a>
+        <a href="#" style="text-decoration: none; font-weight: 600; padding: 4px 2px">Focus region</a>
+      </div>
+    </div>
+
+    <div style="display: flex; gap: 24px; align-items: center; border-bottom: 1.5px dashed #C9D3E6; padding-bottom: 16px">
+      <div style="width: 220px; flex-shrink: 0"><div style="font-family: 'Space Grotesk', sans-serif; font-weight: 700">M2 · Square segments</div><div style="font-size: 14px; color: #44506A">Your pick: squared off and larger. Middle segment shows keyboard focus.</div></div>
+      <div role="group" aria-label="Mode" style="display: inline-flex; border: 2px solid #13213C; border-radius: 8px; padding: 4px; gap: 4px; background: #FFFFFF">
+        <button type="button" style="min-height: 56px; padding: 0 28px; border: 2px solid transparent; border-radius: 5px; background: #FFFFFF; font-family: 'Space Grotesk', sans-serif; font-size: 18px; font-weight: 700">Reading order</button>
+        <button type="button" aria-pressed="true" style="min-height: 56px; padding: 0 28px; border: 2px solid #13213C; border-radius: 5px; background: {{tint}}; font-family: 'Space Grotesk', sans-serif; font-size: 18px; font-weight: 700; display: inline-flex; gap: 10px; align-items: center"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 9.5 L7.5 14 L15 4.5" fill="none" stroke="#13213C" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>Arrow picker</button>
+        <button type="button" style="min-height: 56px; padding: 0 28px; border: 2px solid transparent; border-radius: 5px; background: #FFFFFF; font-family: 'Space Grotesk', sans-serif; font-size: 18px; font-weight: 700">Focus region</button>
+      </div>
+      <div role="group" aria-label="Mode, focused" style="display: inline-flex; border: 2px solid #13213C; border-radius: 8px; padding: 4px; gap: 4px; background: #FFFFFF">
+        <button type="button" style="min-height: 56px; padding: 0 22px; border: 2px solid transparent; border-radius: 5px; background: #FFDD00; color: #0B0C0C; font-family: 'Space Grotesk', sans-serif; font-size: 18px; font-weight: 700; box-shadow: inset 0 -4px 0 #0B0C0C">Reading order</button>
+        <button type="button" aria-pressed="true" style="min-height: 56px; padding: 0 22px; border: 2px solid #13213C; border-radius: 5px; background: {{tint}}; font-family: 'Space Grotesk', sans-serif; font-size: 18px; font-weight: 700">Arrow picker</button>
+      </div>
+    </div>
+
+    <div style="display: flex; gap: 24px; align-items: center; border-bottom: 1.5px dashed #C9D3E6; padding-bottom: 16px">
+      <div style="width: 220px; flex-shrink: 0"><div style="font-family: 'Space Grotesk', sans-serif; font-weight: 700">M3 · Mini folder tabs</div><div style="font-size: 14px; color: #44506A">Echoes the section tabs, one size down.</div></div>
+      <div style="display: flex; align-items: flex-end; gap: 6px; border-bottom: 2px solid #13213C; padding: 0 12px">
+        <a href="#" style="text-decoration: none; font-weight: 600; font-size: 15px; padding: 7px 14px; border: 1.5px dashed #13213C; border-bottom: none; border-radius: 12px 12px 0 0">Reading order</a>
+        <a href="#" aria-current="page" style="text-decoration: none; font-weight: 600; font-size: 15px; padding: 7px 14px 9px; border: 2px solid #13213C; border-bottom: none; border-radius: 12px 12px 0 0; background: {{tint}}; margin-bottom: -2px">Arrow picker</a>
+        <a href="#" style="text-decoration: none; font-weight: 600; font-size: 15px; padding: 7px 14px; border: 1.5px dashed #13213C; border-bottom: none; border-radius: 12px 12px 0 0">Focus region</a>
+      </div>
+    </div>
+
+    <div style="display: flex; gap: 24px; align-items: center; border-bottom: 1.5px dashed #C9D3E6; padding-bottom: 16px">
+      <div style="width: 220px; flex-shrink: 0"><div style="font-family: 'Space Grotesk', sans-serif; font-weight: 700">M4 · Radio cards</div><div style="font-size: 14px; color: #44506A">Says what each mode does. Best for first visits.</div></div>
+      <div role="radiogroup" aria-label="Mode" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; flex: 1">
+        <label style="border: 1.5px dashed #13213C; border-radius: 14px; padding: 12px 14px; display: flex; gap: 10px; align-items: flex-start; cursor: pointer">
+          <input type="radio" name="m4" style="margin-top: 5px; accent-color: #13213C">
+          <span><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-weight: 700">Reading order</span><span style="font-size: 14px; color: #44506A">Cells, then features, left to right</span></span>
+        </label>
+        <label style="border: 2px solid #13213C; border-radius: 14px; padding: 12px 14px; display: flex; gap: 10px; align-items: flex-start; background: {{tint}}; cursor: pointer">
+          <input type="radio" name="m4" checked style="margin-top: 5px; accent-color: #13213C">
+          <span><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-weight: 700">Arrow picker</span><span style="font-size: 14px; color: #44506A">Pick an arrow to a neighbor</span></span>
+        </label>
+        <label style="border: 1.5px dashed #13213C; border-radius: 14px; padding: 12px 14px; display: flex; gap: 10px; align-items: flex-start; cursor: pointer">
+          <input type="radio" name="m4" style="margin-top: 5px; accent-color: #13213C">
+          <span><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-weight: 700">Focus region</span><span style="font-size: 14px; color: #44506A">Move a box, list what is inside</span></span>
+        </label>
+      </div>
+    </div>
+
+    <div style="display: flex; gap: 24px; align-items: center">
+      <div style="width: 220px; flex-shrink: 0"><div style="font-family: 'Space Grotesk', sans-serif; font-weight: 700">M5 · Stepper</div><div style="font-size: 14px; color: #44506A">One stop in a switch scan instead of three.</div></div>
+      <div style="display: inline-flex; align-items: center; gap: 8px">
+        <button type="button" aria-label="Previous mode" style="width: 44px; height: 44px; border: 2px solid #13213C; border-radius: 999px; background: #FFFFFF; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 L5 8 L10 13" fill="none" stroke="#13213C" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div style="min-height: 44px; box-sizing: border-box; border: 2px solid #13213C; border-radius: 999px; padding: 8px 20px; background: {{tint}}; display: flex; gap: 8px; align-items: baseline"><span style="font-size: 14px; color: #44506A">Mode 2 of 3</span><span style="font-family: 'Space Grotesk', sans-serif; font-weight: 700">Arrow picker</span></div>
+        <button type="button" aria-label="Next mode" style="width: 44px; height: 44px; border: 2px solid #13213C; border-radius: 999px; background: #FFFFFF; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3 L11 8 L6 13" fill="none" stroke="#13213C" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-tabs" style="border: 2px solid #13213C; border-radius: 18px; background: #FFFFFF; padding: 20px 24px; display: flex; flex-direction: column; gap: 18px">
+    <h2 id="h-tabs" style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 22px">Section tabs</h2>
+
+    <div style="display: flex; gap: 24px; align-items: flex-start; border-bottom: 1.5px dashed #C9D3E6; padding-bottom: 18px">
+      <div style="width: 220px; flex-shrink: 0"><div style="font-family: 'Space Grotesk', sans-serif; font-weight: 700">T1 · Rounded folder</div><div style="font-size: 14px; color: #44506A">Current, now fully rounded.</div></div>
+      <div style="flex: 1">
+        <div style="display: flex; gap: 8px">
+          <a href="#" style="text-decoration: none; padding: 10px 18px; border: 1.5px dashed #13213C; border-bottom: none; border-radius: 14px 14px 0 0; font-family: 'Space Grotesk', sans-serif; font-weight: 700">Overview</a>
+          <a href="#" aria-current="page" style="text-decoration: none; padding: 10px 18px 13px; border: 2px solid #13213C; border-bottom: none; border-radius: 14px 14px 0 0; background: {{tint}}; font-family: 'Space Grotesk', sans-serif; font-weight: 700; margin-bottom: -2px">Modes</a>
+          <a href="#" style="text-decoration: none; padding: 10px 18px; border: 1.5px dashed #13213C; border-bottom: none; border-radius: 14px 14px 0 0; font-family: 'Space Grotesk', sans-serif; font-weight: 700">Data</a>
+          <a href="#" style="text-decoration: none; padding: 10px 18px; border: 1.5px dashed #13213C; border-bottom: none; border-radius: 14px 14px 0 0; font-family: 'Space Grotesk', sans-serif; font-weight: 700">Results</a>
+        </div>
+        <div style="height: 34px; border: 2px solid #13213C; border-radius: 0 18px 18px 18px; background: {{tint}}"></div>
+      </div>
+    </div>
+
+    <div style="display: flex; gap: 24px; align-items: center; border-bottom: 1.5px dashed #C9D3E6; padding-bottom: 18px">
+      <div style="width: 220px; flex-shrink: 0"><div style="font-family: 'Space Grotesk', sans-serif; font-weight: 700">T2 · Marker swipe</div><div style="font-size: 14px; color: #44506A">No boxes; the highlighter marks the page you are on.</div></div>
+      <div style="display: flex; gap: 28px; align-items: center">
+        <a href="#" style="text-decoration: none; font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 18px; padding: 4px 2px">Overview</a>
+        <a href="#" aria-current="page" style="text-decoration: none; font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 18px; padding: 4px 8px; border-radius: 8px; background: linear-gradient(transparent 50%, {{marker}} 50%); border: 2px solid #13213C">Modes</a>
+        <a href="#" style="text-decoration: none; font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 18px; padding: 4px 2px">Data</a>
+        <a href="#" style="text-decoration: none; font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 18px; padding: 4px 2px">Results</a>
+      </div>
+    </div>
+
+    <div style="display: flex; gap: 24px; align-items: flex-start; border-bottom: 1.5px dashed #C9D3E6; padding-bottom: 18px">
+      <div style="width: 220px; flex-shrink: 0"><div style="font-family: 'Space Grotesk', sans-serif; font-weight: 700">T3 · Numbered index</div><div style="font-size: 14px; color: #44506A">Numbers double as keyboard shortcuts and read order.</div></div>
+      <div style="flex: 1">
+        <div style="display: flex; gap: 8px">
+          <a href="#" style="text-decoration: none; padding: 9px 16px; border: 1.5px dashed #13213C; border-bottom: none; border-radius: 14px 14px 0 0; font-weight: 600; display: flex; gap: 8px; align-items: center"><span style="width: 24px; height: 24px; border: 1.5px solid #13213C; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-size: 13px">1</span>Overview</a>
+          <a href="#" aria-current="page" style="text-decoration: none; padding: 9px 16px 12px; border: 2px solid #13213C; border-bottom: none; border-radius: 14px 14px 0 0; background: {{tint}}; font-weight: 600; margin-bottom: -2px; display: flex; gap: 8px; align-items: center"><span style="width: 24px; height: 24px; border-radius: 999px; background: #13213C; color: #FFFFFF; display: inline-flex; align-items: center; justify-content: center; font-size: 13px">2</span>Modes</a>
+          <a href="#" style="text-decoration: none; padding: 9px 16px; border: 1.5px dashed #13213C; border-bottom: none; border-radius: 14px 14px 0 0; font-weight: 600; display: flex; gap: 8px; align-items: center"><span style="width: 24px; height: 24px; border: 1.5px solid #13213C; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-size: 13px">3</span>Data</a>
+          <a href="#" style="text-decoration: none; padding: 9px 16px; border: 1.5px dashed #13213C; border-bottom: none; border-radius: 14px 14px 0 0; font-weight: 600; display: flex; gap: 8px; align-items: center"><span style="width: 24px; height: 24px; border: 1.5px solid #13213C; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-size: 13px">4</span>Results</a>
+        </div>
+        <div style="height: 34px; border: 2px solid #13213C; border-radius: 0 18px 18px 18px; background: {{tint}}"></div>
+      </div>
+    </div>
+
+    <div style="display: flex; gap: 24px; align-items: flex-start; border-bottom: 1.5px dashed #C9D3E6; padding-bottom: 18px">
+      <div style="width: 220px; flex-shrink: 0"><div style="font-family: 'Space Grotesk', sans-serif; font-weight: 700">T4 · Side dividers</div><div style="font-size: 14px; color: #44506A">Tabs stick out of the left edge, like dividers in a binder. Frees the top bar.</div></div>
+      <div style="display: flex; align-items: flex-start; flex: 1">
+        <nav aria-label="Sections" style="display: flex; flex-direction: column; gap: 6px; padding-top: 14px">
+          <a href="#" style="text-decoration: none; padding: 9px 16px; border: 1.5px dashed #13213C; border-right: none; border-radius: 14px 0 0 14px; font-family: 'Space Grotesk', sans-serif; font-weight: 700">Overview</a>
+          <a href="#" aria-current="page" style="text-decoration: none; padding: 9px 18px 9px 16px; border: 2px solid #13213C; border-right: none; border-radius: 14px 0 0 14px; background: {{tint}}; font-family: 'Space Grotesk', sans-serif; font-weight: 700; margin-right: -2px; position: relative">Modes</a>
+          <a href="#" style="text-decoration: none; padding: 9px 16px; border: 1.5px dashed #13213C; border-right: none; border-radius: 14px 0 0 14px; font-family: 'Space Grotesk', sans-serif; font-weight: 700">Data</a>
+          <a href="#" style="text-decoration: none; padding: 9px 16px; border: 1.5px dashed #13213C; border-right: none; border-radius: 14px 0 0 14px; font-family: 'Space Grotesk', sans-serif; font-weight: 700">Results</a>
+        </nav>
+        <div style="flex: 1; height: 220px; border: 2px solid #13213C; border-radius: 18px; background: {{tint}}"></div>
+      </div>
+    </div>
+
+    <div style="display: flex; gap: 24px; align-items: center">
+      <div style="width: 220px; flex-shrink: 0"><div style="font-family: 'Space Grotesk', sans-serif; font-weight: 700">T5 · Pill bar</div><div style="font-size: 14px; color: #44506A">Most compact. Loses the folder idea.</div></div>
+      <nav aria-label="Sections" style="display: inline-flex; gap: 4px; padding: 5px; border: 2px solid #13213C; border-radius: 999px; background: #FFFFFF">
+        <a href="#" style="text-decoration: none; padding: 9px 18px; border-radius: 999px; font-family: 'Space Grotesk', sans-serif; font-weight: 700">Overview</a>
+        <a href="#" aria-current="page" style="text-decoration: none; padding: 9px 18px; border-radius: 999px; background: #13213C; color: #FFFFFF; font-family: 'Space Grotesk', sans-serif; font-weight: 700">Modes</a>
+        <a href="#" style="text-decoration: none; padding: 9px 18px; border-radius: 999px; font-family: 'Space Grotesk', sans-serif; font-weight: 700">Data</a>
+        <a href="#" style="text-decoration: none; padding: 9px 18px; border-radius: 999px; font-family: 'Space Grotesk', sans-serif; font-weight: 700">Results</a>
+      </nav>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-focus" style="border: 2px solid #13213C; border-radius: 18px; background: #FFFFFF; padding: 20px 24px; display: flex; flex-direction: column; gap: 16px">
+    <h2 id="h-focus" style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 22px">Focus and scan highlight: one standard everywhere</h2>
+    <p style="margin: 0; font-size: 15px; max-width: 980px">Yellow #FFDD00 and near-black #0B0C0C, used only for focus. Yellow stands out on dark ground, black on light ground, so it works on the map, on tints and in dark mode. At least 3 px thick. Keyboard focus and the switch scan cursor look the same.</p>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 28px">
+      <div style="display: flex; flex-direction: column; gap: 12px; align-items: flex-start">
+        <div style="display: flex; gap: 12px">
+          <button type="button" style="min-height: 48px; padding: 8px 18px; border: 2px solid #13213C; border-radius: 10px; background: #FFFFFF; font-weight: 600">Where am I</button>
+          <button type="button" style="min-height: 48px; padding: 8px 18px; border: 2px solid #0B0C0C; border-radius: 10px; background: #FFDD00; color: #0B0C0C; font-weight: 700; box-shadow: inset 0 -5px 0 #0B0C0C">Describe</button>
+        </div>
+        <span><strong style="font-family: 'Space Grotesk', sans-serif">S1 · Buttons and menu items</strong><br><span style="font-size: 14px; color: #44506A">Yellow fill, black text, thick black base line.</span></span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 12px; align-items: flex-start">
+        <div style="display: flex; gap: 22px; align-items: center; padding: 6px 4px">
+          <a href="#" style="font-weight: 600">Data sources</a>
+          <a href="#" style="font-weight: 700; text-decoration: none; background: #FFDD00; color: #0B0C0C; box-shadow: 0 -2px #FFDD00, 0 4px #0B0C0C; padding: 0 2px">Scoring method</a>
+        </div>
+        <span><strong style="font-family: 'Space Grotesk', sans-serif">S2 · Text links</strong><br><span style="font-size: 14px; color: #44506A">Yellow behind the words, black underline 4 px.</span></span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 12px; align-items: flex-start">
+        <div style="display: flex; gap: 14px; align-items: center; padding: 6px">
+          <span style="display: inline-flex; min-height: 44px; align-items: center; padding: 0 16px; border: 2px solid #13213C; border-radius: 10px; background: #FFFFFF">Library name</span>
+          <span style="display: inline-flex; min-height: 44px; align-items: center; padding: 0 16px; border: 3px solid #0B0C0C; border-radius: 10px; background: #FFFFFF; outline: 3px solid #FFDD00; outline-offset: 0">Belmont</span>
+        </div>
+        <span><strong style="font-family: 'Space Grotesk', sans-serif">S3 · Fields and cards</strong><br><span style="font-size: 14px; color: #44506A">Border turns 3 px black with a 3 px yellow ring outside.</span></span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 12px; align-items: flex-start">
+        <svg width="260" height="120" viewBox="0 0 260 120" role="img" aria-label="Map: a focused point with a black ring inside a yellow halo, next to an unfocused point">
+          <rect x="1" y="1" width="258" height="118" rx="12" fill="#FFFFFF" stroke="#C9D3E6"/>
+          <circle cx="70" cy="60" r="9" fill="#FFFFFF" stroke="#13213C" stroke-width="2"/>
+          <circle cx="170" cy="60" r="22" fill="none" stroke="#FFDD00" stroke-width="8"/>
+          <circle cx="170" cy="60" r="16" fill="none" stroke="#0B0C0C" stroke-width="4"/>
+          <circle cx="170" cy="60" r="9" fill="#13213C"/>
+        </svg>
+        <span><strong style="font-family: 'Space Grotesk', sans-serif">S4 · Map point</strong><br><span style="font-size: 14px; color: #44506A">Black ring inside a yellow halo. Reads on any basemap.</span></span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 12px; align-items: flex-start">
+        <svg width="260" height="120" viewBox="0 0 260 120" role="img" aria-label="Map: a focused area outlined with a wide yellow band under a black line">
+          <rect x="1" y="1" width="258" height="118" rx="12" fill="#FFFFFF" stroke="#C9D3E6"/>
+          <path d="M30 30 L110 22 L120 90 L36 98 Z" fill="none" stroke="#13213C" stroke-width="1.5" stroke-dasharray="6 5" stroke-linejoin="round"/>
+          <path d="M140 26 L228 34 L220 96 L132 88 Z" fill="none" stroke="#FFDD00" stroke-width="10" stroke-linejoin="round"/>
+          <path d="M140 26 L228 34 L220 96 L132 88 Z" fill="none" stroke="#0B0C0C" stroke-width="3.5" stroke-linejoin="round"/>
+        </svg>
+        <span><strong style="font-family: 'Space Grotesk', sans-serif">S5 · Map area</strong><br><span style="font-size: 14px; color: #44506A">Wide yellow band under a black outline. No fill, so the map stays readable.</span></span>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 12px; align-items: flex-start">
+        <div style="display: flex; gap: 12px; padding: 6px">
+          <button type="button" style="min-height: 56px; padding: 8px 20px; border: 3px solid #0B0C0C; border-radius: 10px; background: #FFDD00; color: #0B0C0C; font-size: 18px; font-weight: 700; outline: 6px solid #0B0C0C; outline-offset: 4px">Describe</button>
+        </div>
+        <span><strong style="font-family: 'Space Grotesk', sans-serif">S6 · Large cursor setting</strong><br><span style="font-size: 14px; color: #44506A">Thicker and offset, for low vision. A user setting, like the cursor size in switch software.</span></span>
+      </div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"tint":{"editor":"color","default":"#EAF1FF","options":["#EAF1FF","#E9F7EF","#FFF4DC","#F3ECFF"]},"marker":{"editor":"color","default":"#9EE6CF","options":["#9EE6CF","#FFB3C7","#B9C8FF","#FFC999"]},"$preview":{"width":1280,"height":1760}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { tint: this.props.tint ?? '#EAF1FF', marker: this.props.marker ?? '#9EE6CF' };
+  }
+}
+</script>
+</body>
+</html>
