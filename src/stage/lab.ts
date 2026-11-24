@@ -9,7 +9,7 @@ import type { ScenarioData } from '../data/types';
 import { createLazySurface, type LazySurface } from '../map/lazy-surface';
 import { NullSurface, type MapSurface } from '../map/surface';
 import { ModeManager } from '../modes/manager';
-import type { Mode, ModeContext } from '../modes/types';
+import { NULL_PANEL, type InfoPanel, type Mode, type ModeContext } from '../modes/types';
 import { Session } from '../session/session';
 import { SettingsStore, type Settings } from '../session/settings';
 
@@ -27,6 +27,8 @@ export interface LabOptions {
   host: HTMLElement;
   mapContainer: HTMLElement;
   embedded: boolean;
+  /** The details panel beside the map. */
+  panel?: InfoPanel;
   settings: Partial<Settings>;
   /** "off" skips the map (the query string "map=off"), for fast checks of the text side. */
   map?: 'on' | 'off';
@@ -62,6 +64,7 @@ export async function createLab(options: LabOptions): Promise<Lab> {
     registry,
     announcer,
     surface,
+    panel: options.panel ?? NULL_PANEL,
     settings: new SettingsStore(options.settings),
     host: options.host,
     embedded: options.embedded,

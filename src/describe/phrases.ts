@@ -126,6 +126,7 @@ export function movedText(result: Moved, verbosity: Verbosity): string {
 
 type Candidate = Extract<CommandResult, { kind: 'candidate' }>;
 
+/** The arrow on offer: "Northeast, 0.4 miles: Belmont Library, in Belmont. Arrow 2 of 5." */
 export function candidateText(result: Candidate, verbosity: Verbosity): string {
   if (verbosity === 'brief') return result.target.label;
   return (
@@ -135,12 +136,34 @@ export function candidateText(result: Candidate, verbosity: Verbosity): string {
     ': ' +
     result.target.label +
     placeText(result.target, verbosity) +
-    '. Choice ' +
+    '. Arrow ' +
     result.index +
     ' of ' +
     result.total +
     '.'
   );
+}
+
+export function arrowCountText(count: number): string {
+  if (count === 0) return 'No arrows from here.';
+  return count === 1 ? '1 arrow.' : count + ' arrows.';
+}
+
+/**
+ * Landing on a feature in the arrow picker: its full information at once.
+ * "Belmont Library, in Belmont. 1110 Alameda de las Pulgas. Belmont. 5 arrows."
+ */
+export function landedText(
+  feature: FeatureFacts,
+  attributes: Fact[],
+  arrows: number,
+  verbosity: Verbosity,
+): string {
+  if (verbosity === 'brief') return feature.label;
+  const parts = [feature.label + placeText(feature, verbosity) + '.', factsText(attributes)];
+  if (verbosity === 'full') parts.push(nearestText(feature));
+  parts.push(arrowCountText(arrows));
+  return parts.filter(Boolean).join(' ');
 }
 
 export function cellText(cell: CellFacts, noun: Noun, verbosity: Verbosity): string {
@@ -296,7 +319,7 @@ const BLOCKED_TEXT: Record<BlockedReason, string> = {
   'no-history': 'No earlier place to go back to.',
   'unknown-feature': 'That place is not in this layer.',
   'unknown-layer': 'That layer is not in this scenario.',
-  'no-candidate': 'No direction chosen yet.',
+  'no-candidate': 'Nothing is chosen yet.',
   'not-in-cell': 'You are not inside a cell.',
   'already-in-cell': 'You are already inside this cell.',
   edge: 'Edge of the map.',

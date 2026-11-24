@@ -43,7 +43,8 @@ const LAYER_STYLE: Record<string, { marker?: string; line?: string }> = {
 /** What the last highlight looked like, published on the map container for tests and review. */
 export interface MarkSpec {
   kind: 'point' | 'area';
-  role: 'focus' | 'candidate';
+  /** resting: the focused feature while the yellow cursor is on an arrow's target. */
+  role: 'focus' | 'candidate' | 'resting';
   /** Yellow part: color and width in px. */
   halo: string;
   haloPx: number;
@@ -87,7 +88,14 @@ export class ArcgisSurface implements MapSurface {
   };
   private readonly ready: Promise<void>;
   private readonly layers = new Map<string, GeoJSONLayer>();
+  /** Arrows are drawn under the marks, so rings and labels stay whole. */
+  private readonly lines = new GraphicsLayer({ listMode: 'hide' });
   private readonly marks = new GraphicsLayer({ listMode: 'hide' });
+  private readonly current: { highlight: FeatureFacts | null; candidate: FeatureFacts | null } = {
+    highlight: null,
+    candidate: null,
+  };
+  private markSeq = 0;
   private readonly shapes = new Map<string, Promise<Map<number, Rings>>>();
   private readonly slots: Record<
     'highlight' | 'candidate' | 'outline' | 'region' | 'arrows',
@@ -150,7 +158,7 @@ export class ArcgisSurface implements MapSurface {
 
     const map = new EsriMap({
       ...(options.apiKey ? { basemap: 'arcgis/light-gray' } : {}),
-      layers: [...this.layers.values(), this.marks],
+      layers: [...this.layers.values(), this.lines, this.marks],
     });
 
     this.element = document.createElement('arcgis-map') as typeof this.element;
@@ -229,9 +237,10 @@ export class ArcgisSurface implements MapSurface {
   }
 
   private setSlot(slot: keyof ArcgisSurface['slots'], graphics: Graphic[]): void {
-    this.marks.removeMany(this.slots[slot]);
+    const layer = slot === 'arrows' ? this.lines : this.marks;
+    layer.removeMany(this.slots[slot]);
     this.slots[slot] = graphics;
-    this.marks.addMany(graphics);
+    layer.addMany(graphics);
   }
 
   private shapesOf(layerId: string): Promise<Map<number, Rings>> {
@@ -267,12 +276,12 @@ export class ArcgisSurface implements MapSurface {
    */
   private async markFor(
     target: FeatureFacts,
-    role: 'focus' | 'candidate',
+    role: MarkSpec['role'],
   ): Promise<{ graphics: Graphic[]; spec: MarkSpec | null }> {
     const st = (this.style = readFocusStyle());
     if (layerDef(target.layerId).geometry === 'point') {
       const geometry = { type: 'point', longitude: target.point[0], latitude: target.point[1] };
-      const shape = role === 'focus' ? 'circle' : 'diamond';
+      const shape = role === 'candidate' ? 'diamond' : 'circle';
       const marker = (size: number, fill: string | number[], line: string | null, width = 0) =>
         new Graphic({
           geometry,
@@ -287,6 +296,25 @@ export class ArcgisSurface implements MapSurface {
       // The ring sits just outside the layer's own marker; the halo sits outside the ring.
       const ringSize = 30;
       const haloSize = ringSize + st.ringPx + st.haloPx;
+      if (role === 'resting') {
+        // No yellow: the cursor is elsewhere. Solid ink with a thin ink ring on a paper line.
+        return {
+          graphics: [
+            marker(ringSize, [0, 0, 0, 0], st.paper, 5),
+            marker(ringSize, [0, 0, 0, 0], st.ink, 2),
+            marker(14, st.ink, st.paper, 1.5),
+          ],
+          spec: {
+            kind: 'point',
+            role,
+            halo: '',
+            haloPx: 0,
+            ring: st.ink,
+            ringPx: 2,
+            shape: 'ring',
+          },
+        };
+      }
       const graphics = [
         marker(haloSize, [0, 0, 0, 0], st.focus, st.haloPx),
         marker(ringSize, [0, 0, 0, 0], st.text, st.ringPx),
@@ -320,6 +348,24 @@ export class ArcgisSurface implements MapSurface {
         },
       } as never);
     const [r, g, b] = hexToRgb(st.text);
+    if (role === 'resting') {
+      const [ir, ig, ib] = hexToRgb(st.ink);
+      return {
+        graphics: [
+          stroke(st.outlinePx + 3, st.paper, [0, 0, 0, 0], 'solid'),
+          stroke(st.outlinePx, st.ink, [ir, ig, ib, 0.5], 'backward-diagonal'),
+        ],
+        spec: {
+          kind: 'area',
+          role,
+          halo: '',
+          haloPx: 0,
+          ring: st.ink,
+          ringPx: st.outlinePx,
+          shape: 'hatched-outline',
+        },
+      };
+    }
     return {
       graphics: [
         stroke(st.bandPx, st.focus, [0, 0, 0, 0], 'solid'),
@@ -371,22 +417,35 @@ export class ArcgisSurface implements MapSurface {
     for (const [id, layer] of this.layers) layer.opacity = id === layerId ? 1 : 0.4;
   }
 
-  private mark(slot: 'highlight' | 'candidate', target: FeatureFacts | null): void {
+  /**
+   * Draw the focus and the feature on offer together. Yellow marks one thing at a time: while
+   * a feature is on offer the cursor is there, and the focused feature rests in ink.
+   */
+  private redrawMarks(): void {
     this.run(async () => {
-      const made = target
-        ? await this.markFor(target, slot === 'highlight' ? 'focus' : 'candidate')
-        : { graphics: [], spec: null };
-      this.setSlot(slot, made.graphics);
-      this.publish(slot, made.spec);
+      const seq = ++this.markSeq;
+      const { highlight, candidate } = this.current;
+      const none = { graphics: [], spec: null };
+      const focus = highlight
+        ? await this.markFor(highlight, candidate ? 'resting' : 'focus')
+        : none;
+      const offer = candidate ? await this.markFor(candidate, 'candidate') : none;
+      if (seq !== this.markSeq) return;
+      this.setSlot('highlight', focus.graphics);
+      this.publish('highlight', focus.spec);
+      this.setSlot('candidate', offer.graphics);
+      this.publish('candidate', offer.spec);
     });
   }
 
   highlight(target: FeatureFacts | null): void {
-    this.mark('highlight', target);
+    this.current.highlight = target;
+    this.redrawMarks();
   }
 
   candidate(target: FeatureFacts | null): void {
-    this.mark('candidate', target);
+    this.current.candidate = target;
+    this.redrawMarks();
   }
 
   outline(bbox: BBox | null): void {
@@ -432,8 +491,73 @@ export class ArcgisSurface implements MapSurface {
     });
   }
 
+  /**
+   * Arrows from the focused feature to its neighbors (docs/UI.md, map styling): 2 px ink; the
+   * arrow on offer is 5 px with an arrowhead, and its target is named in a yellow box with a
+   * near-black border. Each line lies on a paper line so it shows on any basemap.
+   */
   arrows(arrows: ArrowSpec[] | null): void {
-    void arrows;
+    this.run(() => {
+      const st = (this.style = readFocusStyle());
+      const graphics: Graphic[] = [];
+      const line = (a: ArrowSpec, width: number, color: string, head: boolean) =>
+        new Graphic({
+          geometry: {
+            type: 'polyline',
+            paths: [[a.from, a.to]],
+            spatialReference: { wkid: 4326 },
+          },
+          symbol: {
+            type: 'simple-line',
+            color,
+            width: width + 'px',
+            cap: 'round',
+            ...(head ? { marker: { style: 'arrow', placement: 'end', color } } : {}),
+          },
+        } as never);
+      const at = (a: ArrowSpec) => ({ type: 'point', longitude: a.to[0], latitude: a.to[1] });
+      const list = arrows ?? [];
+      // Thin arrows first, so the arrow on offer is drawn over them.
+      for (const a of list.filter((x) => !x.active)) {
+        graphics.push(line(a, 5, st.paper, false), line(a, 2, st.ink, false));
+      }
+      for (const a of list.filter((x) => !x.active)) {
+        // A neighbor on offer later: a white diamond.
+        graphics.push(
+          new Graphic({
+            geometry: at(a),
+            symbol: {
+              type: 'simple-marker',
+              style: 'diamond',
+              size: '15px',
+              color: st.paper,
+              outline: { color: st.ink, width: '2px' },
+            },
+          } as never),
+        );
+      }
+      for (const a of list.filter((x) => x.active)) {
+        graphics.push(
+          line(a, 9, st.paper, false),
+          line(a, 5, st.ink, true),
+          new Graphic({
+            geometry: at(a),
+            symbol: {
+              type: 'text',
+              text: a.label,
+              color: st.text,
+              backgroundColor: st.focus,
+              borderLineColor: st.text,
+              borderLineSize: 1.5,
+              yoffset: '34px',
+              font: { size: '14px', weight: 'bold', family: 'sans-serif' },
+            },
+          } as never),
+        );
+      }
+      this.setSlot('arrows', graphics);
+      this.container.dataset.arrows = String(list.length);
+    });
   }
 
   setMotion(options: MotionOptions): void {
@@ -487,15 +611,17 @@ export class ArcgisSurface implements MapSurface {
   }
 
   clear(): void {
+    // What is marked is forgotten at once, so a mark asked for right after is not lost.
+    this.current.highlight = null;
+    this.current.candidate = null;
+    this.markSeq++;
     this.run((view) => {
-      for (const slot of Object.keys(this.slots) as (keyof ArcgisSurface['slots'])[]) {
-        this.setSlot(slot, []);
-      }
-      this.publish('highlight', null);
-      this.publish('candidate', null);
+      for (const slot of ['outline', 'region', 'arrows'] as const) this.setSlot(slot, []);
+      delete this.container.dataset.arrows;
       const sdk = view as MapView & { focusRegionVisible?: boolean };
       if (this.sdkRegion) sdk.focusRegionVisible = false;
     });
+    this.redrawMarks();
   }
 
   destroy(): void {

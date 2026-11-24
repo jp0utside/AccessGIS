@@ -9,6 +9,7 @@ import { DIRECTIONS } from '../../src/data/types';
 import type {
   ContainmentFile,
   ContextFile,
+  IndexEntry,
   IndexFile,
   LayerMeta,
   NeighborsFile,
@@ -17,8 +18,12 @@ import type {
 } from '../../src/data/types';
 import {
   bearingDeg,
+  connect,
   distanceM,
   hilbertIndex,
+  naturalNeighborPairs,
+  pointAdjacency,
+  trimLongPairs,
   offSectorDeg,
   sectorOf,
 } from '../../scripts/decorate-lib';
@@ -215,6 +220,55 @@ describe.each(LAYERS.map((l) => [l.id, l] as const))('decoration of %s', (layerI
     });
   }
 
+  it('adjacency: mutual links, clockwise from north, and every feature reachable', () => {
+    const points = new Map(index.features.map((f) => [f.id, f.point]));
+    for (const id of ids) {
+      const links = neighbors.features[String(id)]!.adjacent;
+      expect(links.length, 'links from ' + id).toBeGreaterThan(0);
+      expect(links.map((l) => l.bearingDeg)).toEqual(
+        [...links.map((l) => l.bearingDeg)].sort((a, b) => a - b),
+      );
+      expect(new Set(links.map((l) => l.id)).size).toBe(links.length);
+      for (const link of links) {
+        expect(link.id).not.toBe(id);
+        const back = neighbors.features[String(link.id)]!.adjacent.find((l) => l.id === id);
+        expect(back, link.id + ' links back to ' + id).toBeDefined();
+        expect(back!.via).toBe(link.via);
+        expect(link.distanceM).toBeCloseTo(distanceM(points.get(id)!, points.get(link.id)!), 0);
+        if (def.geometry === 'point') {
+          expect(['natural', 'bridge']).toContain(link.via);
+          // Very long natural links were trimmed.
+          if (link.via === 'natural') {
+            expect(link.distanceM).toBeLessThanOrEqual(neighbors.trimLinksOverM! + 0.1);
+          }
+        } else {
+          expect(['border', 'bridge']).toContain(link.via);
+        }
+      }
+      if (def.geometry === 'polygon') {
+        // Every shared border is an arrow.
+        const borderIds = neighbors.features[String(id)]!.borders!.map((l) => l.id).sort();
+        expect(
+          links
+            .filter((l) => l.via === 'border')
+            .map((l) => l.id)
+            .sort(),
+        ).toEqual(borderIds);
+      }
+    }
+    const reached = new Set<number>([ids[0]!]);
+    const queue = [ids[0]!];
+    while (queue.length) {
+      for (const link of neighbors.features[String(queue.shift()!)]!.adjacent) {
+        if (!reached.has(link.id)) {
+          reached.add(link.id);
+          queue.push(link.id);
+        }
+      }
+    }
+    expect(reached.size).toBe(ids.length);
+  });
+
   it('containment covers every other zone layer and context names match it', () => {
     const zoneLayers = LAYERS.filter((l) => l.geometry === 'polygon' && l.id !== layerId);
     for (const id of ids) {
@@ -290,6 +344,84 @@ describe('hand-checked containment', () => {
     expect(borders).toContain(cityId('San Carlos'));
     expect(borders).toContain(cityId('San Mateo'));
     expect(borders).not.toContain(cityId('Pacifica'));
+  });
+});
+
+describe('adjacency helpers', () => {
+  const entry = (id: number, lon: number, lat: number): IndexEntry => ({
+    id,
+    label: 'P' + id,
+    point: [lon, lat],
+    bbox: [lon, lat, lon, lat],
+    properties: {},
+  });
+
+  it('natural neighbors of a square with a point in the middle', () => {
+    const index = [
+      entry(1, -122.4, 37.4),
+      entry(2, -122.3, 37.4),
+      entry(3, -122.3, 37.5),
+      entry(4, -122.4, 37.5),
+      entry(5, -122.35, 37.45),
+    ];
+    const { adjacent } = pointAdjacency(index);
+    // The middle point is next to all four corners; each corner to its two sides and the middle.
+    expect(
+      adjacent
+        .get(5)!
+        .map((l) => l.id)
+        .sort(),
+    ).toEqual([1, 2, 3, 4]);
+    expect(
+      adjacent
+        .get(1)!
+        .map((l) => l.id)
+        .sort(),
+    ).toEqual([2, 4, 5]);
+    // Clockwise from north: from the middle, northeast comes first.
+    expect(adjacent.get(5)!.map((l) => l.id)).toEqual([3, 2, 1, 4]);
+  });
+
+  it('trims very long links and then bridges so nothing is cut off', () => {
+    // A tight cluster and one far point: its natural links are far longer than the rest.
+    const index = [
+      entry(1, -122.4, 37.4),
+      entry(2, -122.39, 37.4),
+      entry(3, -122.39, 37.41),
+      entry(4, -122.4, 37.41),
+      entry(5, -122.395, 37.405),
+      entry(9, -121.0, 37.4),
+    ];
+    const pairs = naturalNeighborPairs(index);
+    const far = pairs.filter((p) => p.a === 9 || p.b === 9);
+    expect(far.length).toBeGreaterThan(1);
+    const byId = new Map(index.map((f) => [f.id, f]));
+    const { kept, limitM } = trimLongPairs(pairs, (p) =>
+      distanceM(byId.get(p.a)!.point, byId.get(p.b)!.point),
+    );
+    expect(kept.some((p) => p.a === 9 || p.b === 9)).toBe(false);
+    expect(limitM).toBeGreaterThan(0);
+    const { adjacent } = pointAdjacency(index);
+    // One bridge, to the nearest point of the cluster, and it is mutual.
+    expect(adjacent.get(9)!).toHaveLength(1);
+    expect(adjacent.get(9)![0]).toMatchObject({ via: 'bridge' });
+    const other = adjacent.get(9)![0]!.id;
+    expect([2, 3]).toContain(other);
+    expect(adjacent.get(other)!.find((l) => l.id === 9)).toMatchObject({ via: 'bridge' });
+  });
+
+  it('connect joins several groups and handles two points or points at one spot', () => {
+    const index = [entry(1, 0, 0), entry(2, 0.01, 0), entry(3, 1, 0), entry(4, 1.01, 0)];
+    const pairs = connect(index, [
+      [1, 2, 'natural'],
+      [3, 4, 'natural'],
+    ]);
+    expect(pairs).toHaveLength(3);
+    expect(pairs[2]).toEqual([2, 3, 'bridge']);
+    const two = pointAdjacency([entry(1, 0, 0), entry(2, 0.01, 0)]);
+    expect(two.adjacent.get(1)!.map((l) => l.id)).toEqual([2]);
+    const same = pointAdjacency([entry(1, 0, 0), entry(2, 0, 0), entry(3, 0.01, 0)]);
+    for (const id of [1, 2, 3]) expect(same.adjacent.get(id)!.length).toBeGreaterThan(0);
   });
 });
 

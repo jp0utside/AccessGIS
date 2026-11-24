@@ -3,11 +3,10 @@
 
 import { expect, test, type Page } from '@playwright/test';
 import {
-  DIRECTION_KEYS,
   Presser,
+  arrowRoute,
   SWITCH,
   TARGET,
-  directionRoute,
   mockCountyService,
   openStage,
   probe,
@@ -55,42 +54,56 @@ for (const order of ['reading', 'snake', 'hilbert'] as const) {
   });
 }
 
-test.describe('direction: reach Belmont Library', () => {
-  const route = directionRoute();
+test.describe('arrow-picker: reach Belmont Library', () => {
+  const route = arrowRoute();
 
-  test('keyboard', async ({ page }, info) => {
-    await openStage(page, 'direction', { input: 'keyboard' });
-    expect((await probe.focus(page))?.label).toBe('Half Moon Bay Library');
-    const keys = new Presser(page);
+  /** Scroll until the arrow on offer points to the next place on the route, then go. */
+  const follow = async (page: Page, keys: Presser, next: string, go: string): Promise<void> => {
     for (const step of route) {
-      await keys.press(DIRECTION_KEYS[step.direction]!);
-      expect((await probe.focus(page))?.label).toBe(step.label);
-    }
-    await expectAtTarget(page);
-    // Screen reader style: direction, distance, name, place.
-    expect(await probe.lastSaid(page)).toMatch(
-      /^[A-Z][a-z]+, [\d.]+ miles: Belmont Library, in Belmont\.$/,
-    );
-    await reportInputs(page, info, 'direction, keyboard', keys);
-  });
-
-  test('two switches', async ({ page }, info) => {
-    await openStage(page, 'direction', { input: 'switch2', verbosity: 'brief' });
-    const keys = new Presser(page);
-    for (const step of route) {
-      // Scan until the neighbor on offer is the one wanted, then go.
-      for (let i = 0; i < 9; i++) {
-        await keys.press(SWITCH.move);
+      for (let i = 0; i < 12; i++) {
+        await keys.press(next);
         if ((await probe.lastSaid(page)) === step.label) break;
       }
       expect(await probe.lastSaid(page)).toBe(step.label);
-      await keys.press(SWITCH.select);
+      await keys.press(go);
       expect((await probe.focus(page))?.label).toBe(step.label);
     }
     await expectAtTarget(page);
-    // Visual switch style: the name only.
-    expect(await probe.lastSaid(page)).toBe(TARGET);
-    await reportInputs(page, info, 'direction, two switches', keys);
+  };
+
+  test('keyboard', async ({ page }, info) => {
+    await openStage(page, 'arrow-picker', { input: 'keyboard', verbosity: 'brief' });
+    expect((await probe.focus(page))?.label).toBe('Westlake Branch Library');
+    const keys = new Presser(page);
+    await follow(page, keys, 'ArrowRight', 'Enter');
+    await reportInputs(page, info, 'arrow-picker, keyboard', keys);
+  });
+
+  test('two switches', async ({ page }, info) => {
+    await openStage(page, 'arrow-picker', { input: 'switch2', verbosity: 'brief' });
+    const keys = new Presser(page);
+    await follow(page, keys, SWITCH.move, SWITCH.select);
+    await reportInputs(page, info, 'arrow-picker, two switches', keys);
+  });
+
+  test('landing shows and says the full information at once, with no extra step', async ({
+    page,
+  }) => {
+    await openStage(page, 'arrow-picker', { input: 'keyboard' });
+    await page.keyboard.press('ArrowRight');
+    const panel = page.getByTestId('panel');
+    await expect(panel).toContainText(/Arrow 1 of \d+ points to/);
+    await expect(panel).toContainText('Direction');
+    await expect(panel).toContainText('Distance');
+    const offered = (await probe.lastResult(page)) as unknown as { target: { label: string } };
+    await page.keyboard.press('Enter');
+    expect(await probe.lastSaid(page)).toMatch(
+      new RegExp('^' + offered.target.label + ', in .+\\. .+\\. \\d+ arrows?\\.$'),
+    );
+    await expect(panel).toContainText('You are at');
+    await expect(panel.getByRole('heading')).toHaveText(offered.target.label);
+    await expect(panel).toContainText('Website');
+    expect(await probe.inputCount(page)).toBe(2);
   });
 });
 

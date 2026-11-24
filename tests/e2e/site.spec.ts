@@ -67,7 +67,7 @@ test.describe('accessibility scans (axe-core, WCAG 2.1 A and AA)', () => {
 test.describe('routes', () => {
   test('home links to every mode, and the explainer opens the stage', async ({ page }) => {
     await page.goto('/');
-    for (const label of ['Focus region', 'Reading order', 'Direction']) {
+    for (const label of ['Focus region', 'Reading order', 'Arrow picker']) {
       await expect(page.getByRole('heading', { level: 3, name: label })).toBeVisible();
     }
     await page.getByRole('heading', { level: 3, name: 'Reading order' }).getByRole('link').click();
@@ -99,6 +99,9 @@ test.describe('routes', () => {
     await expect(page.getByTestId('stage')).toHaveAttribute('data-ready', 'true');
     await page.goto('/example-page?mode=segmentation&map=off');
     await expect(page).toHaveURL(/example-page\?mode=reading-order&map=off$/);
+    // Milestone 1's direction mode was replaced by the arrow picker.
+    await page.goto('/modes/direction/stage?scenario=starter&map=off');
+    await expect(page).toHaveURL(/\/modes\/arrow-picker\/stage\?/);
   });
 
   test('an unknown mode is a not-found page', async ({ page }) => {
@@ -137,17 +140,17 @@ test.describe('test stage', () => {
   }
 
   test('Escape leaves from the controls too, and so does the leave link', async ({ page }) => {
-    await openStage(page, 'direction');
+    await openStage(page, 'arrow-picker');
     await page.getByLabel('Verbosity').focus();
     await page.keyboard.press('Escape');
-    await expect(page).toHaveURL(/\/modes\/direction\?scenario=starter$/);
-    await openStage(page, 'direction');
+    await expect(page).toHaveURL(/\/modes\/arrow-picker\?scenario=starter$/);
+    await openStage(page, 'arrow-picker');
     await page.getByTestId('leave-stage').click();
-    await expect(page).toHaveURL(/\/modes\/direction\?scenario=starter$/);
+    await expect(page).toHaveURL(/\/modes\/arrow-picker\?scenario=starter$/);
   });
 
   test('typing in the controls does not drive the map', async ({ page }) => {
-    await openStage(page, 'direction');
+    await openStage(page, 'arrow-picker');
     await page.getByLabel('Screen off').focus();
     await page.keyboard.press('ArrowUp');
     await page.keyboard.press('h');
@@ -181,7 +184,7 @@ test.describe('test stage', () => {
   });
 
   test('screen off hides the map from sight but the mode keeps working', async ({ page }) => {
-    await openStage(page, 'direction', { map: 'on' });
+    await openStage(page, 'arrow-picker', { map: 'on' });
     await mapSettled(page);
     await expect(page.locator('.map-view canvas').first()).toBeVisible();
     await page.getByLabel('Screen off').check();
@@ -191,8 +194,8 @@ test.describe('test stage', () => {
     // The map is still in the page, and the application region and announcements still work.
     await expect(page.locator('.map-view arcgis-map')).toHaveCount(1);
     await page.getByTestId('map-host').focus();
-    await page.keyboard.press('ArrowUp');
-    expect((await probe.lastResult(page))?.kind).toBe('moved');
+    await page.keyboard.press('ArrowRight');
+    expect((await probe.lastResult(page))?.kind).toBe('candidate');
     await expect(page.getByTestId('caption')).toContainText('miles:');
   });
 
@@ -313,12 +316,12 @@ test.describe('embedded map on the example page', () => {
   }
 
   test('Tab is never trapped: it leaves the map and the mode exits', async ({ page }) => {
-    await page.goto('/example-page?mode=direction&map=off');
+    await page.goto('/example-page?mode=arrow-picker&map=off');
     await expect(page.getByTestId('embedded-map')).toHaveAttribute('data-ready', 'true');
     const host = page.getByTestId('map-host');
     await host.focus();
     await page.keyboard.press('Enter');
-    expect(await probe.mode(page)).toBe('direction');
+    expect(await probe.mode(page)).toBe('arrow-picker');
     await page.keyboard.press('Tab');
     await expect(host).not.toBeFocused();
     expect(await probe.mode(page)).toBeNull();

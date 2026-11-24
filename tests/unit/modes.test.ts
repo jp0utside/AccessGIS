@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import type { BBox } from '../../src/data/types';
-import { createDirectionMode } from '../../src/modes/direction';
+import { createArrowPickerMode } from '../../src/modes/arrow-picker';
 import {
   REGION_MAX_WIDTH_M,
   REGION_START_WIDTH_M,
@@ -267,131 +267,225 @@ describe('movement sensitivity', () => {
   });
 });
 
-describe('direction', () => {
-  it('starts at the first feature and names the open directions', async () => {
+describe('arrow-picker', () => {
+  const adjacent = (id: number, layerId = h.ctx.session.layerId) =>
+    h.ctx.session.layerOf(layerId).neighbors.features[String(id)]!.adjacent;
+  const idOf = (label: string): number =>
+    [...h.ctx.session.layer.features.values()].find((f) => f.label === label)!.id;
+
+  it('starts at the first feature, with its information and its arrows', async () => {
     h = await makeHarness();
-    h.manager.enter(createDirectionMode());
-    const first = h.ctx.session.layer.order.order[0]!;
+    h.manager.enter(createArrowPickerMode());
+    const first = h.ctx.session.sequence().order[0]!;
     expect(h.ctx.session.focusId).toBe(first);
-    expect(h.lastSaid()).toMatch(
-      /^Direction\. You are at Half Moon Bay Library\. Neighbors to the /,
+    expect(h.lastSaid()).toBe(
+      'Arrow picker. You are at Westlake Branch Library, in Daly City. 275 Southgate Avenue. ' +
+        'Daly City. ' +
+        adjacent(first).length +
+        ' arrows.',
     );
-    expect(h.surface.last('highlight')![0]).toMatchObject({ id: first });
-  });
-
-  it('keyboard: arrows and corner keys call focus.neighbor', async () => {
-    h = await makeHarness();
-    h.manager.enter(createDirectionMode());
-    const { registry } = h.ctx;
-    const belmont = [...h.ctx.session.layer.features.values()].find(
-      (f) => f.label === 'Belmont Library',
-    )!.id;
-    registry.run('focus.jumpTo', { id: belmont });
-    h.press('ArrowRight');
-    expect(lastResult()).toMatchObject({
-      kind: 'moved',
-      command: 'focus.neighbor',
-      direction: 'E',
+    // One arrow is drawn to each adjacent feature, none of them on offer yet.
+    const drawn = h.surface.last('arrows')![0] as { to: number[]; active: boolean }[];
+    expect(drawn.map((a) => a.to)).toEqual(
+      adjacent(first).map((l) => h.ctx.session.facts(l.id).point),
+    );
+    expect(drawn.every((a) => !a.active)).toBe(true);
+    expect(h.panel.content).toMatchObject({
+      kicker: 'You are at',
+      title: 'Westlake Branch Library',
     });
-    expect(focusLabel()).toBe('San Carlos Library');
-    expect(h.lastSaid()).toBe('East, 1.7 miles: San Carlos Library, in San Carlos.');
-    registry.run('focus.jumpTo', { id: belmont });
-    h.press('PageUp');
-    expect(lastResult()).toMatchObject({ direction: 'NE' });
-    expect(focusLabel()).toBe('Redwood Shores Branch');
-    registry.run('focus.jumpTo', { id: belmont });
-    h.press('7');
-    expect(lastResult()).toMatchObject({ direction: 'NW' });
-    registry.run('focus.jumpTo', { id: belmont });
-    h.press('ArrowLeft');
-    expect(lastResult()).toMatchObject({ kind: 'blocked', reason: 'no-neighbor', direction: 'W' });
-    expect(h.lastSaid()).toBe('Nothing to the west.');
-    h.press('b');
-    expect(lastResult()).toMatchObject({ kind: 'moved', via: 'back' });
+    expect(h.ctx.registry.run('arrow.go')).toMatchObject({
+      kind: 'blocked',
+      reason: 'no-candidate',
+    });
+    expect(h.lastSaid()).toBe('No arrow is chosen yet.');
   });
 
-  it('neighbor.cycle scans only directions that have a neighbor; neighbor.go moves', async () => {
+  it('arrow.next and arrow.prev scroll the arrows clockwise from north and preview the target', async () => {
     h = await makeHarness();
-    h.manager.enter(createDirectionMode());
+    h.manager.enter(createArrowPickerMode());
     const { registry, session } = h.ctx;
-    expect(registry.run('neighbor.go')).toMatchObject({ kind: 'blocked', reason: 'no-candidate' });
-    const sectors = session.layer.neighbors.features[String(session.focusId)]!.sectors;
-    const open = Object.keys(sectors);
-    const seen: string[] = [];
-    for (let i = 0; i < open.length; i++) {
-      const r = registry.run('neighbor.cycle');
-      if (r.kind !== 'candidate') throw new Error('expected a candidate');
-      seen.push(r.direction);
-      expect(r.total).toBe(open.length);
-      expect(r.target.id).toBe(sectors[r.direction]!.id);
-      expect(h.surface.last('candidate')![0]).toMatchObject({ id: r.target.id });
-    }
-    expect([...seen].sort()).toEqual([...open].sort());
-    // The scan wraps to the first direction again.
-    const again = registry.run('neighbor.cycle');
-    expect(again).toMatchObject({ kind: 'candidate', direction: seen[0], index: 1 });
-    const from = session.focusId;
-    const went = registry.run('neighbor.go');
-    expect(went).toMatchObject({ kind: 'moved', via: 'neighbor', direction: seen[0] });
-    expect(session.focusId).toBe(sectors[seen[0] as keyof typeof sectors]!.id);
-    expect(session.focusId).not.toBe(from);
-    // The choice is cleared after a move.
-    expect(registry.run('neighbor.go')).toMatchObject({ kind: 'blocked', reason: 'no-candidate' });
+    registry.run('focus.jumpTo', { id: idOf('Belmont Library') });
+    const links = adjacent(session.focusId!);
+    expect(links.map((l) => l.bearingDeg)).toEqual(
+      [...links.map((l) => l.bearingDeg)].sort((x, y) => x - y),
+    );
+    links.forEach((link, i) => {
+      const r = registry.run('arrow.next');
+      expect(r).toMatchObject({
+        kind: 'candidate',
+        target: { id: link.id },
+        distanceM: link.distanceM,
+        bearingDeg: link.bearingDeg,
+        index: i + 1,
+        total: links.length,
+      });
+      // The focus does not move while arrows are scrolled.
+      expect(focusLabel()).toBe('Belmont Library');
+    });
+    // The preview is announced, drawn and shown in the panel.
+    expect(h.lastSaid()).toMatch(
+      /^North, 1\.8 miles: Hillsdale Branch, in San Mateo\. Arrow 5 of 5\.$/,
+    );
+    expect(h.panel.content).toEqual({
+      kicker: 'Arrow 5 of 5 points to',
+      title: 'Hillsdale Branch',
+      rows: [
+        { label: 'Direction', value: 'North' },
+        { label: 'Distance', value: '1.8 miles' },
+        { label: 'City', value: 'San Mateo' },
+        { label: 'District', value: 'District 2' },
+      ],
+    });
+    expect((h.surface.last('candidate')![0] as { label: string }).label).toBe('Hillsdale Branch');
+    const drawn = h.surface.last('arrows')![0] as { active: boolean; label: string }[];
+    expect(drawn.filter((a) => a.active).map((a) => a.label)).toEqual(['Hillsdale Branch']);
+    // Scrolling wraps both ways.
+    expect(registry.run('arrow.next')).toMatchObject({ index: 1 });
+    expect(registry.run('arrow.prev')).toMatchObject({ index: links.length });
+    expect(registry.run('arrow.prev')).toMatchObject({ index: links.length - 1 });
   });
 
-  it('two switches: Space scans, Enter goes; styles differ by verbosity', async () => {
-    h = await makeHarness({ profile: 'switch2', verbosity: 'standard' });
-    h.manager.enter(createDirectionMode());
-    h.press(' ');
-    expect(lastResult()).toMatchObject({ kind: 'candidate', command: 'neighbor.cycle' });
-    expect(h.lastSaid()).toMatch(/^[A-Z][a-z]+, [\d.]+ miles: .+\. Choice 1 of \d\.$/);
-    h.ctx.settings.set({ verbosity: 'brief' });
-    h.press(' ');
-    const r = lastResult();
-    if (r.kind !== 'candidate') throw new Error('expected a candidate');
-    expect(h.lastSaid()).toBe(r.target.label);
-    h.press('Enter');
-    expect(lastResult()).toMatchObject({ kind: 'moved', command: 'neighbor.go' });
+  it('arrow.go lands on the target and gives its full information at once', async () => {
+    h = await makeHarness();
+    h.manager.enter(createArrowPickerMode());
+    const { registry, session } = h.ctx;
+    registry.run('focus.jumpTo', { id: idOf('San Carlos Library') });
+    for (let i = 0; i < 9; i++) {
+      const r = registry.run('arrow.next');
+      if (r.kind === 'candidate' && r.target.label === 'Belmont Library') break;
+    }
+    const went = registry.run('arrow.go');
+    expect(went).toMatchObject({
+      kind: 'moved',
+      via: 'neighbor',
+      from: { label: 'San Carlos Library' },
+      to: { label: 'Belmont Library' },
+      choices: 5,
+    });
+    expect(went.kind === 'moved' && went.attributes!.map((f) => f.value)).toEqual([
+      '1110 Alameda de las Pulgas',
+      'Belmont',
+      '94002',
+      expect.stringContaining('smcl.org'),
+    ]);
+    // No separate "open details" step: the landing announcement carries the information.
+    expect(h.lastSaid()).toBe(
+      'Belmont Library, in Belmont. 1110 Alameda de las Pulgas. Belmont. 5 arrows.',
+    );
+    expect(h.panel.content).toMatchObject({ kicker: 'You are at', title: 'Belmont Library' });
+    expect(h.panel.content!.rows.map((r) => r.label)).toEqual([
+      'City',
+      'District',
+      '',
+      '',
+      'Zip',
+      'Website',
+      'Arrows',
+    ]);
+    expect(session.focusId).toBe(idOf('Belmont Library'));
+    expect(h.surface.last('candidate')).toEqual([null]);
+    expect((h.surface.last('highlight')![0] as { label: string }).label).toBe('Belmont Library');
+    // The arrow on offer is forgotten after a move.
+    expect(registry.run('arrow.go')).toMatchObject({ kind: 'blocked', reason: 'no-candidate' });
+    expect(registry.run('arrow.next')).toMatchObject({ kind: 'candidate', index: 1 });
+  });
+
+  it('verbosity: names only, or everything', async () => {
+    h = await makeHarness({ verbosity: 'brief' });
+    h.manager.enter(createArrowPickerMode());
+    h.ctx.registry.run('arrow.next');
+    const offered = lastResult();
+    expect(h.lastSaid()).toBe(offered.kind === 'candidate' ? offered.target.label : '');
+    h.ctx.registry.run('arrow.go');
     expect(h.lastSaid()).toBe(focusLabel());
+    h.ctx.settings.set({ verbosity: 'full' });
+    h.ctx.registry.run('arrow.next');
+    h.ctx.registry.run('arrow.go');
+    expect(h.lastSaid()).toMatch(/Zip \d{5}\. Website .+ Nearest: .+ \d+ arrows?\.$/);
   });
 
-  it('on polygons every bordering feature can be scanned', async () => {
-    h = await makeHarness();
-    h.manager.enter(createDirectionMode());
-    const { registry, session } = h.ctx;
-    registry.run('layer.select', { layerId: 'cities' });
-    const belmont = [...session.layer.features.values()].find((f) => f.label === 'Belmont')!.id;
-    registry.run('focus.jumpTo', { id: belmont });
-    const borders = session.layer.neighbors.features[String(belmont)]!.borders!;
-    const offered = new Set<number>();
-    for (let i = 0; i < borders.length; i++) {
-      const r = registry.run('neighbor.cycle');
-      if (r.kind !== 'candidate') throw new Error('expected a candidate');
-      offered.add(r.target.id);
+  it('keyboard: arrows and Space scroll, Enter goes', async () => {
+    h = await makeHarness({ profile: 'keyboard' });
+    h.manager.enter(createArrowPickerMode());
+    for (const k of ['ArrowRight', 'ArrowDown', ' ']) {
+      h.press(k);
+      expect(lastResult()).toMatchObject({ kind: 'candidate', command: 'arrow.next' });
     }
-    expect([...offered].sort()).toEqual(borders.map((b) => b.id).sort());
+    for (const k of ['ArrowLeft', 'ArrowUp']) {
+      h.press(k);
+      expect(lastResult()).toMatchObject({ kind: 'candidate', command: 'arrow.prev' });
+    }
+    const offered = lastResult();
+    h.press('Enter');
+    expect(lastResult()).toMatchObject({ kind: 'moved', command: 'arrow.go' });
+    expect(focusLabel()).toBe(offered.kind === 'candidate' ? offered.target.label : '');
+    expect(h.ctx.registry.inputCount()).toBe(6);
+    // Tab is never bound.
+    expect(h.press('Tab').defaultPrevented).toBe(false);
   });
 
-  it('every library can be reached from the first one by direction moves', async () => {
-    const scenario = await loadStarter();
-    const layer = scenario.layers.get('libraries')!;
-    const seen = new Set<number>([layer.order.order[0]!]);
-    const queue = [...seen];
-    while (queue.length) {
-      const id = queue.pop()!;
-      for (const link of Object.values(layer.neighbors.features[String(id)]!.sectors)) {
-        if (!seen.has(link.id)) {
-          seen.add(link.id);
-          queue.push(link.id);
+  it('two switches: one scrolls, one goes', async () => {
+    h = await makeHarness({ profile: 'switch2' });
+    h.manager.enter(createArrowPickerMode());
+    h.press(' ');
+    h.press(' ');
+    expect(lastResult()).toMatchObject({ kind: 'candidate', index: 2 });
+    h.press('Enter');
+    expect(lastResult()).toMatchObject({ kind: 'moved', command: 'arrow.go' });
+    const before = h.ctx.registry.log.length;
+    expect(h.press('ArrowRight').defaultPrevented).toBe(false);
+    expect(h.ctx.registry.log.length).toBe(before);
+  });
+
+  it('every feature of every layer can be reached with arrow.next and arrow.go', async () => {
+    h = await makeHarness();
+    h.manager.enter(createArrowPickerMode());
+    const { registry, session } = h.ctx;
+    for (const layerId of session.scenario.layerIds) {
+      registry.run('layer.select', { layerId });
+      const start = session.focusId!;
+      const reached = new Set<number>([start]);
+      const queue = [start];
+      while (queue.length) {
+        const at = queue.shift()!;
+        const count = adjacent(at).length;
+        expect(count, 'arrows from ' + session.facts(at).label).toBeGreaterThan(0);
+        for (let i = 0; i < count; i++) {
+          // Go back to the feature, scroll to arrow i and take it.
+          registry.run('focus.jumpTo', { id: at });
+          for (let k = 0; k <= i; k++) registry.run('arrow.next');
+          expect(registry.run('arrow.go')).toMatchObject({ kind: 'moved' });
+          const landed = session.focusId!;
+          if (!reached.has(landed)) {
+            reached.add(landed);
+            queue.push(landed);
+          }
         }
       }
+      // Milestone 1 could not reach 15 of the 55 city features with the arrow keys.
+      expect(reached.size, layerId).toBe(session.layer.features.size);
     }
-    expect(seen.size).toBe(layer.features.size);
+    expect(h.ctx.session.layerOf('cities').features.size).toBe(55);
+  });
+
+  it('changing layer lands on that layer’s first feature with its arrows', async () => {
     h = await makeHarness();
+    h.manager.enter(createArrowPickerMode());
+    h.ctx.registry.run('arrow.next');
+    h.press('l');
+    expect(h.ctx.session.layerId).toBe('caltrain-stations');
+    expect(h.lastSaid()).toMatch(
+      /^Caltrain Railway Stations\. 33 Caltrain stations\. Caltrain station \d+.* \d+ arrows?\.$/,
+    );
+    expect(h.ctx.registry.run('arrow.go')).toMatchObject({
+      kind: 'blocked',
+      reason: 'no-candidate',
+    });
   });
 
   it('removes everything on exit', async () => {
-    await expectCleanTeardown(createDirectionMode);
+    await expectCleanTeardown(createArrowPickerMode);
     h = await makeHarness();
   });
 });
@@ -600,7 +694,7 @@ describe('mode manager', () => {
       h = await makeHarness({ profile });
       for (const make of [
         createReadingOrderMode,
-        createDirectionMode,
+        createArrowPickerMode,
         () => createFocusRegionMode(),
       ]) {
         const mode = make();
@@ -622,9 +716,9 @@ describe('mode manager', () => {
     manager.enter(createReadingOrderMode());
     h.press('ArrowRight');
     expect(h.ctx.registry.has('cell.next')).toBe(true);
-    manager.enter(createDirectionMode());
+    manager.enter(createArrowPickerMode());
     expect(h.ctx.registry.has('cell.next')).toBe(false);
-    expect(h.ctx.registry.has('neighbor.cycle')).toBe(true);
+    expect(h.ctx.registry.has('arrow.next')).toBe(true);
     expect(h.ctx.registry.log.length).toBe(0);
   });
 });

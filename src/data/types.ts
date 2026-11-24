@@ -48,16 +48,29 @@ export interface NeighborLink {
   /** Polygons only: length of the border shared with this neighbor. */
   sharedBorderM?: number;
 }
+/**
+ * A link to a feature next to this one, for the arrow picker.
+ * border: the two polygons share a border. natural: the two points are natural neighbors
+ * (joined by an edge of the Delaunay triangulation). bridge: added so that every feature can
+ * be reached, where borders or trimmed natural neighbors left a group cut off.
+ */
+export interface AdjacentLink extends NeighborLink {
+  via: 'border' | 'natural' | 'bridge';
+}
 export interface NeighborEntry {
   /** At most one neighbor per compass sector. */
   sectors: Partial<Record<Direction8, NeighborLink>>;
   /** Polygons only: every feature that shares a border, longest border first. */
   borders?: NeighborLink[];
+  /** Every feature next to this one, clockwise from north. Links are always mutual. */
+  adjacent: AdjacentLink[];
 }
 export interface NeighborsFile {
   layer: string;
   snapshotDate: string;
   kind: 'nearest-per-sector' | 'shared-border';
+  /** Points only: natural neighbor links longer than this were dropped as too long. */
+  trimLinksOverM?: number;
   features: Record<string, NeighborEntry>;
 }
 

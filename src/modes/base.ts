@@ -209,5 +209,6 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
   return () => {
     while (undo.length) undo.pop()!();
     ctx.surface.clear();
+    ctx.panel.show(null);
   };
 }

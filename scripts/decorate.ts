@@ -24,7 +24,9 @@ import {
   buildOrder,
   buildSalience,
   containmentIn,
+  pointAdjacency,
   pointNeighbors,
+  polygonAdjacency,
   polygonNeighbors,
   prepareZoneLayer,
   type AnyFeature,
@@ -91,6 +93,21 @@ async function main(): Promise<void> {
               features: polygonNeighbors(l.index, l.features as PolyFeature[]),
             };
 
+      // Adjacency for the arrow picker: every feature next to each feature, and every
+      // feature reachable from every other one.
+      const adjacency =
+        def.geometry === 'point'
+          ? pointAdjacency(l.index)
+          : { adjacent: polygonAdjacency(l.index, neighbors.features), trimLinksOverM: undefined };
+      for (const f of l.index) {
+        neighbors.features[String(f.id)]!.adjacent = adjacency.adjacent.get(f.id) ?? [];
+      }
+      if (adjacency.trimLinksOverM !== undefined) {
+        neighbors.trimLinksOverM = adjacency.trimLinksOverM;
+      }
+      const links = [...adjacency.adjacent.values()];
+      const bridges = links.flat().filter((link) => link.via === 'bridge').length / 2;
+
       const containment: ContainmentFile = { ...base, features: {} };
       for (const f of l.index) containment.features[String(f.id)] = {};
       for (const zone of zones.values()) {
@@ -136,7 +153,9 @@ async function main(): Promise<void> {
       console.log(
         `${l.id.padEnd(22)} features=${l.index.length} cells=${order.cells.length} ` +
           `largestCell=${Math.max(...order.cells.map((c) => c.featureIds.length))} ` +
-          `withoutNeighbors=${noNeighbor} salience=${salience.basis} (${Date.now() - t0} ms)`,
+          `withoutNeighbors=${noNeighbor} arrows=${Math.min(...links.map((x) => x.length))}-` +
+          `${Math.max(...links.map((x) => x.length))} bridges=${bridges} ` +
+          `salience=${salience.basis} (${Date.now() - t0} ms)`,
       );
     }
   }

@@ -1,6 +1,7 @@
 // The cards around a map (docs/UI.md): the "Said" caption, the command menu, the details panel
 // and the settings summary. Shared by the stage and the embedded map.
 
+import type { InfoPanel } from '../modes/types';
 import { h } from '../pages/dom';
 
 /** The last announcement, shown for people who are not using speech. */
@@ -123,6 +124,45 @@ export function settingsSummary(): { box: HTMLElement; render(rows: SummaryRow[]
       box.replaceChildren(
         ...rows.flatMap((r) => [h('dt', {}, r.term), h('dd', { 'data-term': r.term }, r.value)]),
       );
+    },
+  };
+}
+
+/**
+ * The details panel: in text, what the map shows in marks. The arrow picker previews the
+ * target of the arrow on offer here, and shows a place's full information on landing.
+ */
+export function detailsPanel(): { card: HTMLElement; panel: InfoPanel } {
+  const empty = (): HTMLElement => h('p', { class: 'empty' }, 'Nothing is selected.');
+  const card = h(
+    'section',
+    { class: 'card panel', 'aria-label': 'Details', 'data-testid': 'panel' },
+    empty(),
+  );
+  return {
+    card,
+    panel: {
+      show(content) {
+        if (!content) {
+          card.replaceChildren(empty());
+          return;
+        }
+        // Facts with no label (an address, say) are lines of their own.
+        const plain = content.rows.filter((r) => !r.label);
+        const labeled = content.rows.filter((r) => r.label);
+        card.replaceChildren(
+          h('span', { class: 'smallcaps quiet' }, content.kicker),
+          h('h2', {}, content.title),
+          ...plain.map((r) => h('p', {}, r.value)),
+          labeled.length
+            ? h(
+                'dl',
+                {},
+                labeled.flatMap((r) => [h('dt', {}, r.label), h('dd', {}, r.value)]),
+              )
+            : '',
+        );
+      },
     },
   };
 }

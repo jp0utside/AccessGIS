@@ -7,7 +7,7 @@ import { attribution } from '../pages/attribution';
 import { h } from '../pages/dom';
 import type { Settings } from '../session/settings';
 import { createLab } from '../stage/lab';
-import { saidCard } from '../stage/widgets';
+import { detailsPanel, saidCard } from '../stage/widgets';
 
 export interface EmbeddedMapOptions {
   mode: Mode;
@@ -40,6 +40,7 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
     mapView,
   );
   const said = saidCard();
+  const details = detailsPanel();
   const caption = said.caption;
   const hintText = h('p', { class: 'embed-hint', id: hintId }, hint);
   const dataNote = h('div', { class: 'embed-data' }, h('p', {}, 'Loading the data.'));
@@ -50,6 +51,7 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
     host,
     hintText,
     said.card,
+    details.card,
     dataNote,
     h('span', { id: afterId, tabindex: '-1', class: 'after-map' }),
   );
@@ -59,6 +61,7 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
     host,
     mapContainer: mapView,
     embedded: true,
+    panel: details.panel,
     settings: options.settings,
     map: options.map,
     onLeave: () => {

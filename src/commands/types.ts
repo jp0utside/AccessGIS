@@ -46,9 +46,10 @@ export const EXTENSION_COMMANDS = [
   'cell.prev',
   'cell.enter',
   'cell.exit',
-  // direction
-  'neighbor.cycle',
-  'neighbor.go',
+  // arrow-picker
+  'arrow.next',
+  'arrow.prev',
+  'arrow.go',
   // focus-region
   'region.move',
   'region.resize',

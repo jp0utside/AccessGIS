@@ -10,7 +10,7 @@ import { loadScenario, type ReadJSON } from '../../src/data/load';
 import type { ScenarioData } from '../../src/data/types';
 import { RecordingSurface } from '../../src/map/surface';
 import { ModeManager } from '../../src/modes/manager';
-import type { Mode, ModeContext } from '../../src/modes/types';
+import type { Mode, ModeContext, PanelContent } from '../../src/modes/types';
 import { Session } from '../../src/session/session';
 import { SettingsStore, type Settings } from '../../src/session/settings';
 
@@ -28,6 +28,8 @@ export function loadStarter(): Promise<ScenarioData> {
 export interface Harness {
   ctx: ModeContext;
   surface: RecordingSurface;
+  /** What the details panel was last asked to show. */
+  panel: { content: PanelContent | null };
   manager: ModeManager;
   host: HTMLElement;
   left: Mode[];
@@ -47,11 +49,13 @@ export async function makeHarness(settings: Partial<Settings> = {}): Promise<Har
   const announcer = new Announcer();
   const surface = new RecordingSurface();
   const removeCore = registerCoreCommands(registry, session);
+  const panel: Harness['panel'] = { content: null };
   const ctx: ModeContext = {
     session,
     registry,
     announcer,
     surface,
+    panel: { show: (content) => void (panel.content = content) },
     settings: new SettingsStore(settings),
     host,
     embedded: false,
@@ -61,6 +65,7 @@ export async function makeHarness(settings: Partial<Settings> = {}): Promise<Har
   return {
     ctx,
     surface,
+    panel,
     manager,
     host,
     left,
@@ -139,6 +144,8 @@ export async function expectCleanTeardown(make: () => Mode): Promise<void> {
   // Live regions: only the announcer's, and they are empty.
   expect(document.querySelectorAll('[aria-live]').length).toBe(liveBefore);
   for (const el of h.ctx.announcer.elements) expect(el.textContent).toBe('');
+  // The details panel is empty again.
+  expect(h.panel.content).toBeNull();
   // The host is as it was, and nothing was left in the page.
   expect(h.host.getAttributeNames().sort().join(',')).toBe(attrsBefore);
   expect(document.body.querySelectorAll('*').length).toBe(nodesBefore);

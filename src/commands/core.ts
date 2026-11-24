@@ -4,13 +4,28 @@
 import { layerDef } from '../data/catalog';
 import type { Session } from '../session/session';
 import type { CommandRegistry } from './registry';
-import type { CommandArgs, CommandId, CommandResult, Fact } from './types';
+import type { FeatureId } from '../data/types';
+import type { CommandArgs, CommandId, CommandResult, DescribeLevel, Fact } from './types';
 
 const formatValue = (value: string | number | null | undefined): string => {
   if (value === null || value === undefined) return '';
   if (typeof value === 'number') return value.toLocaleString('en-US', { maximumFractionDigits: 1 });
   return value;
 };
+
+/** The attribute facts of a feature at a description level, read from the snapshot. */
+export function describeFacts(
+  session: Session,
+  id: FeatureId,
+  level: DescribeLevel,
+  layerId = session.layerId,
+): Fact[] {
+  if (level === 'short') return [];
+  const props = session.layerOf(layerId).features.get(id)?.properties ?? {};
+  return layerDef(layerId)
+    .describe[level].map((s) => ({ label: s.label, value: formatValue(props[s.field]) }))
+    .filter((f) => f.value !== '');
+}
 
 /** Core commands that are in the vocabulary but not built yet. They report "not available". */
 export const NOT_YET_AVAILABLE: CommandId[] = [
@@ -144,12 +159,7 @@ export function registerCoreCommands(registry: CommandRegistry, session: Session
       const command = 'info.describe';
       const feature = session.focusFacts();
       if (!feature) return { kind: 'blocked', command, reason: 'no-focus' };
-      const def = layerDef(session.layerId);
-      const props = session.layer.features.get(feature.id)!.properties;
-      const specs = level === 'short' ? [] : def.describe[level];
-      const attributes: Fact[] = specs
-        .map((s) => ({ label: s.label, value: formatValue(props[s.field]) }))
-        .filter((f) => f.value !== '');
+      const attributes = describeFacts(session, feature.id, level);
       return { kind: 'described', command, feature, level, attributes };
     },
 

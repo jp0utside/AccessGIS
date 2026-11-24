@@ -16,7 +16,7 @@ import {
   type Verbosity,
 } from '../session/settings';
 import { createLab } from './lab';
-import { menuCard, saidCard, settingsSummary, type MenuItemView } from './widgets';
+import { detailsPanel, menuCard, saidCard, settingsSummary, type MenuItemView } from './widgets';
 
 export async function renderStage(
   root: HTMLElement,
@@ -58,6 +58,7 @@ export async function renderStage(
   const status = h('p', { class: 'stage-status' }, 'Loading the data.');
   const menu = menuCard((id) => runMenuItem(id));
   const summary = settingsSummary();
+  const details = detailsPanel();
   let runMenuItem: (id: string) => void = () => undefined;
 
   const stage = h(
@@ -96,7 +97,7 @@ export async function renderStage(
       'div',
       { class: 'stage-body' },
       h('section', { class: 'stage-main', 'aria-label': 'Map stage' }, host, said.card, status),
-      h('div', { class: 'stage-side' }, menu.card, summary.box),
+      h('div', { class: 'stage-side' }, details.card, menu.card, summary.box),
     ),
   );
   root.replaceChildren(stage);
@@ -119,6 +120,7 @@ export async function renderStage(
       host,
       mapContainer: mapView,
       embedded: false,
+      panel: details.panel,
       settings: initial,
       map: params.get('map') === 'off' ? 'off' : 'on',
       onLeave: leave,
