@@ -212,6 +212,28 @@ test.describe('test stage', () => {
     }
   });
 
+  test('a stage can start at a given feature of a given layer', async ({ page }) => {
+    await mockCountyService(page);
+    const query = { layer: 'libraries', start: '6' };
+    await openStage(page, 'reading-order', { query });
+    expect(await probe.focus(page)).toMatchObject({ layerId: 'libraries', id: 6 });
+    await expect(page.getByTestId('caption')).toContainText('Starting at Belmont Library');
+    await openStage(page, 'arrow-picker', { query });
+    expect(await probe.focus(page)).toMatchObject({ label: 'Belmont Library' });
+    await expect(page.getByTestId('panel')).toContainText('Belmont Library');
+    // Another mode chosen on the stage starts at the same feature.
+    await page.getByTestId('mode-selector').getByRole('button', { name: 'Focus region' }).click();
+    await expect(page).toHaveURL(/\/modes\/focus-region\/stage\?.*start=6/);
+    await expect(page.getByTestId('stage')).toHaveAttribute('data-ready', 'true');
+    await expect(page.getByTestId('caption')).toContainText('centered on Belmont Library');
+    // The region is on Belmont: listing what is inside finds it without a move.
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('caption')).toContainText('Belmont Library');
+    // A layer alone changes the focus layer.
+    await openStage(page, 'arrow-picker', { query: { layer: 'cities', start: '27' } });
+    expect(await probe.focus(page)).toMatchObject({ layerId: 'cities', label: 'Belmont' });
+  });
+
   test('typing in the controls does not drive the map', async ({ page }) => {
     await openStage(page, 'arrow-picker');
     await page.getByLabel('Screen off').focus();

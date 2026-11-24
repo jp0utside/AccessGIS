@@ -5,6 +5,7 @@
 import type { Announcer } from '../a11y/announcer';
 import type { CommandRegistry } from '../commands/registry';
 import type { CommandId, CommandResult, Fact, InputProfileId } from '../commands/types';
+import type { FeatureId } from '../data/types';
 import type { Binding } from '../input/profiles';
 import type { MapSurface } from '../map/surface';
 import type { MenuController, MenuItemDef } from '../menu/menu';
@@ -41,6 +42,18 @@ export interface ModeContext {
   host: HTMLElement;
   /** True when the mode runs inside an embedded map on a page, not on the full-screen stage. */
   embedded: boolean;
+  /**
+   * (M3) Start the mode at this feature of the session's layer, instead of where the mode
+   * would start by itself. Benchmark tasks use it so every mode starts from the same place.
+   * A mode with no feature focus (the focus region) centers itself on the feature.
+   */
+  start?: FeatureId | null;
+}
+
+/** The feature a mode was asked to start at, when it is in the session's layer. */
+export function startFeature(ctx: ModeContext): FeatureId | null {
+  const id = ctx.start;
+  return id !== undefined && id !== null && ctx.session.has(id) ? id : null;
 }
 
 /** How a mode behaves inside an embedded map on a page (AGENTS.md, architecture rule 6). */

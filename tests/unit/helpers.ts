@@ -43,12 +43,33 @@ export interface Harness {
   dispose(): void;
 }
 
-export async function makeHarness(settings: Partial<Settings> = {}): Promise<Harness> {
-  const scenario = await loadStarter();
+export interface HarnessOptions {
+  /** The scenario to load. The starter scenario by default. */
+  scenario?: string;
+  /** The layer the focus moves through at the start. */
+  layer?: string;
+  /** Start the mode at this feature (ModeContext.start). */
+  start?: number;
+}
+
+const scenarios = new Map<string, Promise<ScenarioData>>();
+export function loadTestScenario(id: string): Promise<ScenarioData> {
+  if (id === 'starter') return loadStarter();
+  let loading = scenarios.get(id);
+  if (!loading) scenarios.set(id, (loading = loadScenario(id, readFromDisk)));
+  return loading;
+}
+
+export async function makeHarness(
+  settings: Partial<Settings> = {},
+  options: HarnessOptions = {},
+): Promise<Harness> {
+  const scenario = await loadTestScenario(options.scenario ?? 'starter');
   const host = document.createElement('div');
   document.body.append(host);
   const registry = new CommandRegistry();
   const session = new Session(scenario);
+  if (options.layer) session.setLayer(options.layer);
   const announcer = new Announcer();
   const surface = new RecordingSurface();
   const removeCore = registerCoreCommands(registry, session);
@@ -65,6 +86,7 @@ export async function makeHarness(settings: Partial<Settings> = {}): Promise<Har
     settings: store,
     host,
     embedded: false,
+    start: options.start ?? null,
   };
   const left: Mode[] = [];
   const manager = new ModeManager(ctx, { onLeave: (m) => left.push(m) });

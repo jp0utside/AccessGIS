@@ -19,7 +19,7 @@ import {
   type Verbosity,
 } from '../session/settings';
 import { PROFILE_PARAM, profileUrl } from '../session/profiles';
-import { createLab } from './lab';
+import { createLab, startFromQuery } from './lab';
 import { detailsPanel, menuCard, menuHint, menuViewOf, saidCard, settingsSummary } from './widgets';
 
 export async function renderStage(
@@ -171,6 +171,7 @@ export async function renderStage(
       mapContainer: mapView,
       embedded: false,
       modeId: mode.id,
+      ...startFromQuery(params),
       profileName: params.get(PROFILE_PARAM),
       // A profile saved in another mode opens that mode's stage with the profile's settings.
       openProfile: (profile) => {

@@ -31,7 +31,7 @@ import {
   showFeature,
   startMode,
 } from '../base';
-import type { Mode, ModeContext } from '../types';
+import { startFeature, type Mode, type ModeContext } from '../types';
 import { liveRegionQuery, type RegionQuery } from './live-query';
 
 export const REGION_START_WIDTH_M = 4000;
@@ -349,10 +349,19 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
       stop = startMode(mode, c, { extensions, render });
       c.surface.setFocusLayer(c.session.layerId);
       resetRegion();
+      // This mode has no feature focus: asked to start at a feature, the region starts on it.
+      const start = startFeature(c);
+      if (start !== null) center = [...c.session.facts(start).point];
       c.surface.region(bbox());
       const { verbosity, profile } = c.settings.get();
       const noun = layerDef(c.session.layerId).noun;
-      const size = 'A square region ' + distanceText(widthM) + ' wide, in the middle of the map.';
+      const size =
+        'A square region ' +
+        distanceText(widthM) +
+        ' wide, ' +
+        (start !== null
+          ? 'centered on ' + c.session.facts(start).label + '.'
+          : 'in the middle of the map.');
       c.announcer.announce(
         verbosity === 'brief'
           ? 'Focus region.'

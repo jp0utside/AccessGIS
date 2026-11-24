@@ -35,7 +35,7 @@ import {
   showFeature,
   startMode,
 } from './base';
-import type { Mode, ModeContext } from './types';
+import { startFeature, type Mode, type ModeContext } from './types';
 
 type Level = 'cells' | 'features';
 
@@ -402,10 +402,40 @@ export function createReadingOrderMode(): Mode {
         c.announcer.announce('Reading order. This layer is empty.');
         return;
       }
+      const { verbosity, order } = c.settings.get();
+      const start = startFeature(c);
+      if (start !== null) {
+        // Start on a given place: inside its cell, at the feature level.
+        level = 'features';
+        cellId = place.get(start)!.cell;
+        c.session.setFocus(start, false);
+        const feature = c.session.facts(start);
+        const at = cellFacts();
+        showCell(at, feature.point);
+        c.surface.highlight(feature);
+        panelPlace(feature);
+        const ids = seq().order;
+        const here = movedText(
+          {
+            kind: 'moved',
+            command: 'focus.jumpTo',
+            via: 'jump',
+            from: null,
+            to: feature,
+            position: { index: ids.indexOf(start) + 1, total: ids.length },
+          },
+          verbosity,
+        );
+        c.announcer.announce(
+          verbosity === 'brief'
+            ? here
+            : 'Reading order. Starting at ' + here + ' ' + cellText(at, noun, verbosity),
+        );
+        return;
+      }
       const cell = cellFacts();
       showCell(cell);
       panelCell(cell);
-      const { verbosity, order } = c.settings.get();
       c.announcer.announce(
         verbosity === 'brief'
           ? cellText(cell, noun, verbosity)

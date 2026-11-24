@@ -32,7 +32,7 @@ import {
   scanBindings,
   startMode,
 } from './base';
-import type { Mode, ModeContext } from './types';
+import { startFeature, type Mode, type ModeContext } from './types';
 
 const key = (input: string, command: CommandId, keyLabel: string, does: string): Binding => ({
   profile: 'keyboard',
@@ -330,8 +330,8 @@ export function createArrowPickerMode(): Mode {
       c.session.scope = null;
       stop = startMode(mode, c, { extensions, render });
       c.surface.setFocusLayer(c.session.layerId);
-      // Start from the first feature in the layer's order.
-      const first = c.session.sequence().order[0];
+      // Start from the feature asked for, or the first feature in the layer's order.
+      const first = startFeature(c) ?? c.session.sequence().order[0];
       if (first === undefined) {
         c.announcer.announce('Arrow picker. This layer is empty.');
         return;

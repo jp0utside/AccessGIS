@@ -14,6 +14,9 @@ export interface EmbeddedMapOptions {
   scenarioId: string | null;
   settings: Partial<Settings>;
   map?: 'on' | 'off';
+  /** Where the mode starts (the "layer" and "start" parameters of the page address). */
+  layerId?: string | null;
+  start?: number | null;
 }
 
 let counter = 0;
@@ -75,6 +78,8 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
     panel: details.panel,
     settings: options.settings,
     map: options.map,
+    layerId: options.layerId,
+    start: options.start,
     onLeave: () => {
       // Escape: the mode has exited; focus stays on the map so the user knows where they are.
       wrapper.dataset.active = 'false';

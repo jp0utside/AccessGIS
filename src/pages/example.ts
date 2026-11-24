@@ -6,6 +6,7 @@ import { PROFILES } from '../input/profiles';
 import { MODE_IDS, createMode } from '../modes';
 import type { Mode } from '../modes/types';
 import { settingsFromQuery } from '../session/settings';
+import { startFromQuery } from '../stage/lab';
 import { h, modeUrl } from './dom';
 import { DEFAULT_SCENARIO, renderPage } from './layout';
 
@@ -40,6 +41,7 @@ export function renderExample(root: HTMLElement, mode: Mode, params: URLSearchPa
       mode,
       scenarioId: params.get('scenario'),
       settings,
+      ...startFromQuery(params),
       map: params.get('map') === 'off' ? 'off' : 'on',
     }),
     h('h2', {}, 'After the map'),
