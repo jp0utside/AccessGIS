@@ -1,9 +1,13 @@
 // @vitest-environment node
 // Checks the decoration files in public/data against the rules in docs/DESIGN.md section 4.
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { booleanPointInPolygon } from '@turf/turf';
+import {
+  bearing as turfBearing,
+  booleanPointInPolygon,
+  distance as turfDistance,
+} from '@turf/turf';
 import { describe, expect, it } from 'vitest';
 import {
   SCENARIOS,
@@ -33,7 +37,9 @@ import {
   hilbertIndex,
   insidePoint,
   naturalNeighborPairs,
+  nearestIn,
   pointAdjacency,
+  splitSameSpot,
   trimLongPairs,
   offSectorDeg,
   sectorOf,
@@ -219,8 +225,14 @@ describe.each(DECORATED)('decoration of %s', (_name, scenario, def) => {
     }
   });
 
-  if (def.geometry === 'point') {
+  if (def.large) {
+    it('a large layer has no nearest neighbor per sector, and says so', () => {
+      expect(neighbors.sectorsOmitted).toBe(true);
+      for (const id of ids) expect(neighbors.features[String(id)]!.sectors).toEqual({});
+    });
+  } else if (def.geometry === 'point') {
     it('point neighbors are the nearest feature in the sector', () => {
+      expect(neighbors.sectorsOmitted).toBeUndefined();
       const points = new Map(index.features.map((f) => [f.id, f.point]));
       for (const id of ids) {
         for (const direction of DIRECTIONS) {
@@ -553,6 +565,153 @@ describe('adjacency helpers', () => {
     expect(two.adjacent.get(1)!.map((l) => l.id)).toEqual([2]);
     const same = pointAdjacency([entry(1, 0, 0), entry(2, 0, 0), entry(3, 0.01, 0)]);
     for (const id of [1, 2, 3]) expect(same.adjacent.get(id)!.length).toBeGreaterThan(0);
+  });
+});
+
+describe('building a large layer', () => {
+  const wells = read<IndexFile>('wells', 'index.json');
+  const meta = read<LayerMeta>('wells', 'meta.json');
+
+  it('the wells snapshot took more than one request and has every well', () => {
+    expect(layerDef('wells').large).toBe(true);
+    expect(meta.maxRecordCount).toBe(2000);
+    expect(meta.featureCount).toBe(5673);
+    expect(meta.serviceCount).toBe(5673);
+    // 5,673 features at 2,000 a request.
+    expect(meta.pages).toBe(3);
+    expect(new Set(wells.features.map((f) => f.id)).size).toBe(5673);
+  });
+
+  it('fields that were left out are in no file: no parcel numbers, names or comments', () => {
+    const omitted = layerDef('wells').omitFields!;
+    expect(omitted).toContain('APN');
+    expect(omitted).toContain('Name');
+    expect(meta.omittedFields).toEqual(omitted);
+    expect(meta.fields.map((f) => f.name)).toEqual(['OBJECTID', 'Diameter', 'DTW', 'TD', 'Type']);
+    const allowed = new Set(['OBJECTID', 'Diameter', 'DTW', 'TD', 'Type']);
+    for (const f of wells.features) {
+      for (const key of Object.keys(f.properties)) expect(allowed.has(key), key).toBe(true);
+      expect(f.label).toBe('Well ' + f.id);
+    }
+    const raw = readFileSync(path.join(DATA_DIR, 'wells', 'features.geojson'), 'utf8');
+    for (const name of omitted) expect(raw.includes('"' + name + '"'), name).toBe(false);
+  });
+
+  it('distance and bearing are exactly the numbers Turf gives', () => {
+    // The formulas are written out for speed; they must not drift from Turf by one digit.
+    const sample = wells.features.filter((_f, i) => i % 97 === 0).map((f) => f.point);
+    sample.push([-122.5, 37.1], [-121.5, 37.8], [0, 0], [179.9, -45], [-179.9, 45]);
+    for (const a of sample) {
+      for (const b of sample) {
+        expect(distanceM(a, b)).toBe(turfDistance(a, b, { units: 'meters' }));
+        expect(bearingDeg(a, b)).toBe((turfBearing(a, b) + 360) % 360);
+      }
+    }
+  });
+
+  it('nearestIn keeps the nearest few, nearest first, ties to the lower id', () => {
+    const sample = wells.features.slice(0, 400);
+    const got = nearestIn(sample, sample, true);
+    for (const f of sample.slice(0, 60)) {
+      const want = sample
+        .filter((o) => o.id !== f.id)
+        .map((o) => ({ id: o.id, d: distanceM(f.point, o.point) }))
+        .sort((x, y) => x.d - y.d || x.id - y.id)
+        .slice(0, 3)
+        .map((x) => x.id);
+      expect(got[String(f.id)]!.map((l) => l.id)).toEqual(want);
+    }
+    expect(
+      nearestIn(sample.slice(0, 2), sample.slice(0, 2), true)[String(sample[0]!.id)],
+    ).toHaveLength(1);
+  });
+
+  it('wells at the same spot are bridged to the first well there, and everything is reachable', () => {
+    const { unique, twins } = splitSameSpot(wells.features);
+    // 265 wells are within a meter of an earlier one.
+    expect(twins).toHaveLength(265);
+    expect(unique.length + twins.length).toBe(5673);
+    const neighbors = read<NeighborsFile>('wells', 'neighbors.json');
+    for (const { a, b } of twins.slice(0, 50)) {
+      const link = neighbors.features[String(b)]!.adjacent.find((l) => l.id === a);
+      expect(link, b + ' is linked to ' + a).toMatchObject({ via: 'bridge' });
+      expect(link!.distanceM).toBeLessThanOrEqual(1);
+    }
+    const seen = new Set<number>([wells.features[0]!.id]);
+    const queue = [wells.features[0]!.id];
+    while (queue.length) {
+      for (const link of neighbors.features[String(queue.pop())]!.adjacent) {
+        if (!seen.has(link.id)) {
+          seen.add(link.id);
+          queue.push(link.id);
+        }
+      }
+    }
+    expect(seen.size).toBe(5673);
+  });
+
+  it('no decoration file of the scenario is over 3 MB', () => {
+    for (const layerId of ['wells', 'cities', 'supervisor-districts']) {
+      const dir = decorationDir('wells', layerId);
+      for (const name of [
+        'index.json',
+        'neighbors.json',
+        'order.json',
+        'containment.json',
+        'context.json',
+        'salience.json',
+        'around.json',
+        'hierarchy.json',
+      ]) {
+        const bytes = statSync(path.join(DATA_DIR, dir, name)).size;
+        expect(bytes, dir + '/' + name).toBeLessThan(3 * 1024 * 1024);
+      }
+    }
+  });
+});
+
+describe('adjacency with points at one spot', () => {
+  const at = (id: number, x: number, y: number): IndexEntry => ({
+    id,
+    label: 'P' + id,
+    point: [x, y],
+    bbox: [x, y, x, y],
+    properties: {},
+  });
+
+  it('candidates join groups before the search over all pairs has to', () => {
+    const points = [at(1, 0, 0), at(2, 0.001, 0), at(3, 0.5, 0), at(4, 0.501, 0), at(5, 0.5, 0)];
+    // Two groups and a point at the same spot as point 3.
+    const pairs = connect(
+      points,
+      [
+        [1, 2, 'natural'],
+        [3, 4, 'natural'],
+      ],
+      [
+        { a: 3, b: 5 },
+        { a: 2, b: 3 },
+        { a: 1, b: 4 },
+      ],
+    );
+    expect(pairs.filter((p) => p[2] === 'bridge')).toEqual([
+      [3, 5, 'bridge'],
+      [2, 3, 'bridge'],
+    ]);
+    // Without candidates the search over all pairs gives a connected result too.
+    const searched = connect(points, [
+      [1, 2, 'natural'],
+      [3, 4, 'natural'],
+    ]);
+    expect(searched.filter((p) => p[2] === 'bridge')).toHaveLength(2);
+  });
+
+  it('pointAdjacency links a point at the same spot at distance 0', () => {
+    const points = [at(1, 0, 0), at(2, 0.01, 0), at(3, 0, 0.01), at(4, 0.01, 0.01), at(5, 0, 0)];
+    const { adjacent } = pointAdjacency(points);
+    expect(adjacent.get(5)).toEqual([{ id: 1, distanceM: 0, bearingDeg: 0, via: 'bridge' }]);
+    expect(adjacent.get(1)!.some((l) => l.id === 5 && l.via === 'bridge')).toBe(true);
+    expect(splitSameSpot(points).twins).toEqual([{ a: 1, b: 5 }]);
   });
 });
 

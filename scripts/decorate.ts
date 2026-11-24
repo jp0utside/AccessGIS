@@ -121,9 +121,21 @@ async function main(): Promise<void> {
 
       const index: IndexFile = { ...base, features: l.index };
 
+      // A large layer gets no nearest neighbor per compass sector: finding them takes the
+      // longest, they would make neighbors.json too large to load, and no mode moves by them.
+      // Its arrows come from the adjacency below (docs/DESIGN.md section 12.7).
       const neighbors: NeighborsFile =
         def.geometry === 'point'
-          ? { ...base, kind: 'nearest-per-sector', features: pointNeighbors(l.index) }
+          ? def.large
+            ? {
+                ...base,
+                kind: 'nearest-per-sector',
+                sectorsOmitted: true,
+                features: Object.fromEntries(
+                  l.index.map((f) => [String(f.id), { sectors: {}, adjacent: [] }]),
+                ),
+              }
+            : { ...base, kind: 'nearest-per-sector', features: pointNeighbors(l.index) }
           : {
               ...base,
               kind: 'shared-border',
@@ -197,9 +209,10 @@ async function main(): Promise<void> {
         ['salience.json', await writeJSON(dir, 'salience.json', salience)],
       ];
 
-      const noNeighbor = Object.values(neighbors.features).filter(
-        (n) => Object.keys(n.sectors).length === 0,
-      ).length;
+      const noNeighbor = neighbors.sectorsOmitted
+        ? 'not built'
+        : Object.values(neighbors.features).filter((n) => Object.keys(n.sectors).length === 0)
+            .length;
       const total = sizes.reduce((sum, [, size]) => sum + size, 0);
       console.log(
         `${l.id.padEnd(22)} features=${l.index.length} cells=${order.cells.length} ` +

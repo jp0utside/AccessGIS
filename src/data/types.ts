@@ -24,6 +24,12 @@ export interface LayerMeta {
   serviceCount: number | null;
   objectIdField: string;
   fields: { name: string; type: string; alias: string }[];
+  /** (M3) The most features one request to the service returns, when the snapshot noted it. */
+  maxRecordCount?: number | null;
+  /** (M3) How many requests the snapshot took. */
+  pages?: number;
+  /** (M3) Fields of the service that were left out of the snapshot on purpose. */
+  omittedFields?: string[];
 }
 
 /** index.json: what a mode needs to name, place and show a feature without reading geometry. */
@@ -71,6 +77,11 @@ export interface NeighborsFile {
   kind: 'nearest-per-sector' | 'shared-border';
   /** Points only: natural neighbor links longer than this were dropped as too long. */
   trimLinksOverM?: number;
+  /**
+   * (M3) True for a large layer: `sectors` is empty for every feature, because the nearest
+   * neighbor per compass sector was not built. `adjacent` is complete.
+   */
+  sectorsOmitted?: boolean;
   features: Record<string, NeighborEntry>;
 }
 

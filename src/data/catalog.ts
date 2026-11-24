@@ -34,6 +34,17 @@ export interface LayerDef {
   label(props: Props, id: FeatureId): string;
   /** Attribute facts added at the `standard` and `full` description levels. */
   describe: { standard: FieldSpec[]; full: FieldSpec[] };
+  /**
+   * Fields of the service that the snapshot leaves out: they are never asked for, so they are
+   * in no file of the lab (docs/DATA.md).
+   */
+  omitFields?: string[];
+  /**
+   * True for a layer too large to treat like the others (docs/DESIGN.md section 12.7). The
+   * build step uses a spatial index for it, and it has more features than one request to the
+   * service returns.
+   */
+  large?: boolean;
 }
 
 const BASE = 'https://services.arcgis.com/yq3FgOI44hYHAFVZ/arcgis/rest/services';
@@ -206,6 +217,34 @@ export const LAYERS: LayerDef[] = [
       full: [{ field: 'GEOID', label: 'Census id' }],
     },
   },
+  {
+    id: 'wells',
+    name: 'Wells',
+    noun: { one: 'well', many: 'wells' },
+    geometry: 'point',
+    expectedCount: 5673,
+    url: `${BASE}/Wells/FeatureServer/0`,
+    cellSizeM: 4000,
+    rowBandM: 500,
+    // Wells are told apart by number only: see omitFields.
+    named: false,
+    salience: 'distance-from-center',
+    large: true,
+    // APN is a parcel number. Name is in most cases a street address, Comments is free text
+    // that sometimes names an owner, and the rest are not needed either. The lab needs where
+    // the wells are, not whose they are.
+    omitFields: ['APN', 'Name', 'Comments', 'PermitNumber', 'Driller', 'TempLink'],
+    label: (_p, id) => `Well ${id}`,
+    describe: {
+      standard: [{ field: 'Type', label: 'Type' }],
+      full: [
+        { field: 'Type', label: 'Type' },
+        { field: 'Diameter', label: 'Diameter' },
+        { field: 'DTW', label: 'Depth to water' },
+        { field: 'TD', label: 'Total depth' },
+      ],
+    },
+  },
 ];
 
 /** "600100" -> "6001", "601902" -> "6019.02": a census tract code as it is written. */
@@ -267,6 +306,16 @@ export const SCENARIOS: ScenarioDef[] = [
     layerIds: ['census-tracts', 'block-groups'],
     defaultFocusLayer: 'census-tracts',
     hierarchy: [['census-tracts', 'block-groups']],
+  },
+  {
+    id: 'wells',
+    label: 'Wells: a large layer of 5,673 points, with cities and districts',
+    layerIds: ['wells', 'cities', 'supervisor-districts'],
+    defaultFocusLayer: 'wells',
+    hierarchy: [
+      ['supervisor-districts', 'cities'],
+      ['cities', 'wells'],
+    ],
   },
 ];
 

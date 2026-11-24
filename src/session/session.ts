@@ -94,7 +94,7 @@ export class Session {
   linkBetween(from: FeatureId, to: FeatureId): NeighborLink | null {
     const entry = this.layer.neighbors.features[String(from)];
     if (!entry) return null;
-    const all = [...Object.values(entry.sectors), ...(entry.borders ?? [])];
+    const all = [...Object.values(entry.sectors), ...(entry.borders ?? []), ...entry.adjacent];
     return all.find((l) => l.id === to) ?? null;
   }
 
