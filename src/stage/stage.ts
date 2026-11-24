@@ -8,7 +8,13 @@ import { attribution } from '../pages/attribution';
 import { scenarioDef } from '../data/catalog';
 import { h, modeSelector, modeUrl, stageUrl } from '../pages/dom';
 import { SITE_NAME, modeChoices } from '../pages/layout';
-import { VERBOSITIES, settingsFromQuery, type Settings, type Verbosity } from '../session/settings';
+import {
+  VERBOSITIES,
+  settingsFromQuery,
+  settingsToQuery,
+  type Settings,
+  type Verbosity,
+} from '../session/settings';
 import { createLab } from './lab';
 import { menuCard, saidCard, settingsSummary, type MenuItemView } from './widgets';
 
@@ -158,11 +164,8 @@ export async function renderStage(
     verbositySelect.value = settings.verbosity;
     screenOff.checked = settings.screenOff;
     stage.classList.toggle('screen-off', settings.screenOff);
-    const next = new URLSearchParams(location.search);
-    next.set('input', settings.profile);
-    next.set('verbosity', settings.verbosity);
-    if (settings.screenOff) next.set('screen', 'off');
-    else next.delete('screen');
+    document.documentElement.dataset.cursor = settings.cursor;
+    const next = settingsToQuery(settings, new URLSearchParams(location.search));
     history.replaceState(null, '', location.pathname + '?' + next.toString());
   };
   apply(ctx.settings.get());

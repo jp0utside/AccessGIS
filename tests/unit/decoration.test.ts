@@ -95,6 +95,70 @@ describe.each(LAYERS.map((l) => [l.id, l] as const))('decoration of %s', (layerI
     expect(order.order).toEqual(order.cells.flatMap((c) => c.featureIds));
   });
 
+  it('reading order: cells in rows from the top, left to right; features the same way', () => {
+    const seq = order.sequences.reading;
+    const cell = new Map(order.cells.map((c) => [c.id, c]));
+    const point = new Map(index.features.map((f) => [f.id, f.point]));
+    expect([...seq.cells].sort()).toEqual(order.cells.map((c) => c.id).sort());
+    for (let i = 1; i < seq.cells.length; i++) {
+      const a = cell.get(seq.cells[i - 1]!)!;
+      const b = cell.get(seq.cells[i]!)!;
+      // Strictly lower, or in the same row and strictly to the right.
+      expect(b.row < a.row || (b.row === a.row && b.col > a.col)).toBe(true);
+    }
+    expect(order.rowBandM).toBe(def.rowBandM);
+    const bandDeg = order.rowBandM / 111_000;
+    for (const id of seq.cells) {
+      const rows = seq.rows[id]!;
+      expect([...rows.flat()].sort()).toEqual([...cell.get(id)!.featureIds].sort());
+      rows.forEach((row, r) => {
+        const lats = row.map((f) => point.get(f)![1]);
+        const lons = row.map((f) => point.get(f)![0]);
+        // One row: all within the band of its top feature, and read from west to east.
+        expect(Math.max(...lats) - Math.min(...lats)).toBeLessThanOrEqual(bandDeg * 1.01);
+        expect(lons).toEqual([...lons].sort((x, y) => x - y));
+        // The next row starts lower than this one's top by more than the band.
+        const below = rows[r + 1];
+        if (below) {
+          const nextTop = Math.max(...below.map((f) => point.get(f)![1]));
+          expect(Math.max(...lats) - nextTop).toBeGreaterThan(bandDeg * 0.99);
+        }
+      });
+    }
+    expect(seq.order).toEqual(seq.cells.flatMap((id) => seq.rows[id]!.flat()));
+  });
+
+  it('snake order alternates direction; every order visits each feature once with its steps', () => {
+    const cell = new Map(order.cells.map((c) => [c.id, c]));
+    const snake = order.sequences.snake;
+    const rowsTopDown = [...new Set(order.cells.map((c) => c.row))].sort((a, b) => b - a);
+    rowsTopDown.forEach((row, n) => {
+      const cols = snake.cells
+        .filter((id) => cell.get(id)!.row === row)
+        .map((id) => cell.get(id)!.col);
+      const sorted = [...cols].sort((a, b) => a - b);
+      expect(cols).toEqual(n % 2 === 0 ? sorted : sorted.reverse());
+    });
+    expect(order.sequences.hilbert.order).toEqual(order.order);
+    expect(order.sequences.hilbert.cells).toEqual(order.cells.map((c) => c.id));
+    const points = new Map(index.features.map((f) => [f.id, f.point]));
+    for (const seq of Object.values(order.sequences)) {
+      expect([...seq.order].sort((a, b) => a - b)).toEqual([...ids].sort((a, b) => a - b));
+      seq.order.forEach((id, i) => {
+        const nextId = seq.order[(i + 1) % seq.order.length]!;
+        const hop = seq.next[String(id)]!;
+        expect(hop.distanceM).toBeCloseTo(distanceM(points.get(id)!, points.get(nextId)!), 0);
+        const back = seq.prev[String(nextId)]!;
+        expect(back.distanceM).toBeCloseTo(hop.distanceM, 0);
+        if (hop.distanceM > 1) {
+          expect(
+            Math.abs(hop.bearingDeg - bearingDeg(points.get(id)!, points.get(nextId)!)),
+          ).toBeLessThan(0.11);
+        }
+      });
+    }
+  });
+
   it('neighbor bearings fall in their sector and match the feature points', () => {
     const points = new Map(index.features.map((f) => [f.id, f.point]));
     for (const id of ids) {

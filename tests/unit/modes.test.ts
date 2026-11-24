@@ -12,7 +12,8 @@ import {
 } from '../../src/modes/focus-region';
 import { regionQueryUrl, type RegionQuery } from '../../src/modes/focus-region/live-query';
 import { ModeManager } from '../../src/modes/manager';
-import { createSegmentationMode } from '../../src/modes/segmentation';
+import { createReadingOrderMode } from '../../src/modes/reading-order';
+import { planMove } from '../../src/map/surface';
 import { expectCleanTeardown, loadStarter, makeHarness, type Harness } from './helpers';
 
 let h: Harness;
@@ -20,92 +21,161 @@ afterEach(() => h?.dispose());
 
 const focusLabel = (): string | null => h.ctx.session.focusFacts()?.label ?? null;
 const lastResult = () => h.ctx.registry.log[h.ctx.registry.log.length - 1]!.result;
+/** The cell the map last outlined, found by its box. */
+const lastCellId = (): string | undefined => {
+  const box = h.surface.last('outline')?.[0];
+  return h.ctx.session.layer.order.cells.find((c) => c.bbox === box)?.id;
+};
 
-describe('segmentation', () => {
-  it('starts on the first cell and announces the layer', async () => {
+describe('reading-order', () => {
+  const reading = () => h.ctx.session.layer.order.sequences.reading;
+  const cellOf = (id: string) => h.ctx.session.layer.order.cells.find((c) => c.id === id)!;
+
+  it('starts on the top left cell and announces the layer', async () => {
     h = await makeHarness();
-    h.manager.enter(createSegmentationMode());
+    h.manager.enter(createReadingOrderMode());
+    const first = cellOf(reading().cells[0]!);
     expect(h.lastSaid()).toBe(
-      'Segmentation. 34 libraries in 10 cells. Cell 1 of 10: Half Moon Bay. 1 library.',
+      'Reading order. 34 libraries in 10 cells, read left to right, then top to bottom. ' +
+        'Cell 1 of 10: Daly City and Brisbane. 4 libraries.',
     );
+    // No other non-empty cell is higher, and none in the same row is farther left.
+    for (const c of h.ctx.session.layer.order.cells) {
+      expect(c.row < first.row || (c.row === first.row && c.col >= first.col)).toBe(true);
+    }
     expect(h.ctx.session.focusId).toBeNull();
-    expect(h.surface.last('outline')![0]).toEqual(h.ctx.session.layer.order.cells[0]!.bbox);
-    expect(h.surface.last('fit')![0]).toEqual([h.ctx.session.layer.order.cells[0]!.viewBbox]);
+    expect(h.surface.last('outline')![0]).toEqual(first.bbox);
+    expect(h.surface.last('fit')![0]).toEqual([first.viewBbox]);
   });
 
-  it('cell.next and cell.prev move between non-empty cells and wrap', async () => {
+  it('cell.next reads the cells in rows, says each drop to a new row, and wraps aloud', async () => {
     h = await makeHarness();
-    h.manager.enter(createSegmentationMode());
-    const cells = h.ctx.session.layer.order.cells;
-    expect(h.ctx.registry.run('cell.next')).toMatchObject({
-      kind: 'cell',
-      wrapped: false,
-      cell: { index: 2, total: cells.length, id: cells[1]!.id },
-    });
+    h.manager.enter(createReadingOrderMode());
+    const ids = reading().cells;
+    for (let i = 1; i < ids.length; i++) {
+      const result = h.ctx.registry.run('cell.next');
+      const dropped = cellOf(ids[i]!).row !== cellOf(ids[i - 1]!).row;
+      expect(result).toMatchObject({
+        kind: 'cell',
+        wrapped: false,
+        rowChanged: dropped,
+        cell: { id: ids[i], index: i + 1, total: ids.length },
+      });
+      expect(h.lastSaid().startsWith('Next row. ')).toBe(dropped);
+      expect(h.lastSaid()).toContain('Cell ' + (i + 1) + ' of ' + ids.length + ': ');
+    }
+    expect(h.ctx.registry.run('cell.next')).toMatchObject({ wrapped: true, cell: { index: 1 } });
+    expect(h.lastSaid()).toMatch(/^End of the layer\. Back to the first cell\. Cell 1 of 10: /);
+    expect(h.ctx.registry.run('cell.prev')).toMatchObject({ wrapped: true, cell: { index: 10 } });
+    expect(h.lastSaid()).toMatch(/^Start of the layer\. Back to the last cell\. Cell 10 of 10: /);
     h.ctx.registry.run('cell.prev');
-    expect(h.ctx.registry.run('cell.prev')).toMatchObject({
-      kind: 'cell',
-      wrapped: true,
-      cell: { index: cells.length },
-    });
-    expect(h.lastSaid()).toMatch(/^Back to the last cell\. Cell 10 of 10: /);
+    expect(h.lastSaid()).toMatch(/^(Previous row\. )?Cell 9 of 10: /);
   });
 
-  it('cell.enter lists the cell, focus.next stays inside it, cell.exit returns', async () => {
+  it('feature browsing runs on into the next cell, the view follows, and the layer end wraps', async () => {
     h = await makeHarness();
-    h.manager.enter(createSegmentationMode());
+    h.manager.enter(createReadingOrderMode());
     const { registry, session } = h.ctx;
+    const seq = reading();
     expect(registry.run('cell.exit')).toMatchObject({ kind: 'blocked', reason: 'not-in-cell' });
-    registry.run('cell.next');
-    registry.run('cell.next');
-    const cell = session.layer.order.cells[2]!;
-    const entered = registry.run('cell.enter');
-    expect(entered).toMatchObject({ kind: 'cellEntered', cell: { count: cell.featureIds.length } });
-    expect(session.focusId).toBe(cell.featureIds[0]);
-    expect(session.scope).toEqual(cell.featureIds);
+    expect(registry.run('cell.enter')).toMatchObject({ kind: 'cellEntered', cell: { index: 1 } });
+    expect(session.focusId).toBe(seq.order[0]);
+    // Feature browsing is not scoped to the cell.
+    expect(session.scope).toBeNull();
     expect(registry.run('cell.enter')).toMatchObject({
       kind: 'blocked',
       reason: 'already-in-cell',
     });
-    for (let i = 0; i < cell.featureIds.length; i++) {
-      registry.run('focus.next');
-      expect(cell.featureIds).toContain(session.focusId);
+
+    const cellAt = (id: number) => session.layer.order.features[String(id)]!.cell;
+    const rowAt = (id: number) => seq.rows[cellAt(id)]!.findIndex((row) => row.includes(id));
+    let cellChanges = 0;
+    for (let i = 1; i < seq.order.length; i++) {
+      const before = seq.order[i - 1]!;
+      const id = seq.order[i]!;
+      const result = registry.run('focus.next');
+      expect(result).toMatchObject({ kind: 'moved', via: 'order', wrapped: false });
+      expect(session.focusId).toBe(id);
+      const said = h.lastSaid();
+      if (cellAt(id) !== cellAt(before)) {
+        cellChanges++;
+        const cell = cellOf(cellAt(id));
+        const dropped = cell.row !== cellOf(cellAt(before)).row;
+        expect(said.startsWith(dropped ? 'Next row. Cell ' : 'Next cell. Cell ')).toBe(true);
+        // The step says where it went: the cell, then the direction and distance.
+        expect(said).toMatch(/Cell \d+ of 10: [^.]+\. [A-Z][a-z]+, [\d.]+ (miles?|feet): /);
+        // The view follows the focus into the new cell.
+        expect(h.surface.last('outline')![0]).toEqual(cell.bbox);
+        expect(h.surface.last('fit')).toEqual([
+          [cell.viewBbox],
+          { from: session.facts(before).point, to: session.facts(id).point },
+        ]);
+      } else if (rowAt(id) !== rowAt(before)) {
+        expect(said).toMatch(/^Next row\. [A-Z][a-z]+, [\d.]+ (miles?|feet): /);
+      } else {
+        expect(said.startsWith(session.facts(id).label)).toBe(true);
+      }
     }
-    expect(lastResult()).toMatchObject({ kind: 'moved', wrapped: true });
-    expect(registry.run('cell.exit')).toMatchObject({ kind: 'cellExited', cell: { index: 3 } });
-    expect(session.scope).toBeNull();
+    expect(cellChanges).toBe(seq.cells.length - 1);
+    // The end of the layer is said, and the next step is the first feature again.
+    const wrapped = registry.run('focus.next');
+    expect(wrapped).toMatchObject({ kind: 'moved', wrapped: true });
+    expect(session.focusId).toBe(seq.order[0]);
+    expect(h.lastSaid()).toMatch(/^End of the layer\. Back to the start\. Cell 1 of 10: /);
+    registry.run('focus.prev');
+    expect(session.focusId).toBe(seq.order[seq.order.length - 1]);
+    expect(h.lastSaid()).toMatch(/^Start of the layer\. Back to the end\. Cell 10 of 10: /);
+    // cell.exit goes back to the cells, at the cell the focus had reached.
+    expect(registry.run('cell.exit')).toMatchObject({ kind: 'cellExited', cell: { index: 10 } });
     expect(session.focusId).toBeNull();
+  });
+
+  it('names-only style still says the row drop and the end of the layer', async () => {
+    h = await makeHarness({ verbosity: 'brief' });
+    h.manager.enter(createReadingOrderMode());
+    const { registry, session } = h.ctx;
+    const seq = reading();
+    registry.run('cell.enter');
+    const firstCellRows = seq.rows[seq.cells[0]!]!;
+    for (let i = 1; i < firstCellRows[0]!.length; i++) registry.run('focus.next');
+    registry.run('focus.next');
+    expect(h.lastSaid()).toBe('Next row. ' + session.focusFacts()!.label);
+    registry.run('focus.jumpTo', { id: seq.order[seq.order.length - 1] });
+    registry.run('focus.next');
+    expect(h.lastSaid()).toBe(
+      'End of the layer. Back to the start. Cell 1. ' + session.focusFacts()!.label,
+    );
   });
 
   it('keyboard: reaches Belmont Library with arrows and Enter', async () => {
     h = await makeHarness({ profile: 'keyboard' });
-    h.manager.enter(createSegmentationMode());
+    h.manager.enter(createReadingOrderMode());
     let inputs = 0;
     const press = (k: string) => {
       inputs++;
       h.press(k);
     };
-    const cells = h.ctx.session.layer.order.cells;
+    const seq = reading();
     const target = [...h.ctx.session.layer.features.values()].find(
       (f) => f.label === 'Belmont Library',
     )!.id;
-    const cellAt = cells.findIndex((c) => c.featureIds.includes(target));
-    for (let i = 0; i < cellAt; i++) press('ArrowRight');
+    const cell = h.ctx.session.layer.order.features[String(target)]!.cell;
+    for (let i = 0; i < seq.cells.indexOf(cell); i++) press('ArrowRight');
     press('Enter');
-    for (let i = 0; i < cells[cellAt]!.featureIds.indexOf(target); i++) press('ArrowDown');
+    for (let i = 0; i < seq.rows[cell]!.flat().indexOf(target); i++) press('ArrowDown');
     expect(focusLabel()).toBe('Belmont Library');
     expect(h.ctx.registry.inputCount()).toBe(inputs);
     expect(h.lastSaid()).toContain('Belmont Library, in Belmont.');
-    // Enter inside a cell describes; Backspace goes back to cells.
+    // Enter on a place describes it; Backspace goes back to the cells.
     h.press('Enter');
     expect(h.lastSaid()).toBe('Belmont Library, in Belmont. 1110 Alameda de las Pulgas. Belmont.');
     h.press('Backspace');
-    expect(lastResult().kind).toBe('cellExited');
+    expect(lastResult()).toMatchObject({ kind: 'cellExited', cell: { id: cell } });
   });
 
-  it('two switches: Space moves, Enter goes in and comes back out', async () => {
+  it('two switches: Space moves, Enter goes in', async () => {
     h = await makeHarness({ profile: 'switch2', verbosity: 'brief' });
-    h.manager.enter(createSegmentationMode());
+    h.manager.enter(createReadingOrderMode());
     h.press(' ');
     expect(lastResult()).toMatchObject({ kind: 'cell', command: 'cell.next' });
     h.press('Enter');
@@ -114,17 +184,61 @@ describe('segmentation', () => {
     expect(h.lastSaid()).toBe(focusLabel());
     h.press(' ');
     expect(lastResult()).toMatchObject({ kind: 'moved', command: 'focus.next' });
-    h.press('Enter');
-    expect(lastResult()).toMatchObject({ kind: 'cellExited' });
     // Arrow keys do nothing in the switch profile.
     const before = h.ctx.registry.log.length;
     expect(h.press('ArrowRight').defaultPrevented).toBe(false);
     expect(h.ctx.registry.log.length).toBe(before);
   });
 
+  it('the order setting chooses reading, snake or Hilbert order, and can change mid-way', async () => {
+    for (const order of ['reading', 'snake', 'hilbert'] as const) {
+      h = await makeHarness({ order });
+      h.manager.enter(createReadingOrderMode());
+      const seq = h.ctx.session.layer.order.sequences[order];
+      expect(h.ctx.session.orderKind).toBe(order);
+      const visited: string[] = [(lastCellId() ?? seq.cells[0])!];
+      for (let i = 1; i < seq.cells.length; i++) {
+        const r = h.ctx.registry.run('cell.next');
+        if (r.kind === 'cell') visited.push(r.cell.id);
+      }
+      expect(visited).toEqual(seq.cells);
+      h.ctx.registry.run('cell.next');
+      h.ctx.registry.run('cell.enter');
+      expect(h.ctx.session.focusId).toBe(seq.order[0]);
+      h.ctx.registry.run('focus.next');
+      expect(h.ctx.session.focusId).toBe(seq.order[1]);
+      h.dispose();
+    }
+    h = await makeHarness();
+    h.manager.enter(createReadingOrderMode());
+    expect(h.lastSaid()).toContain('read left to right, then top to bottom');
+    h.ctx.registry.run('cell.next');
+    h.ctx.registry.run('cell.next');
+    const here = reading().cells[2]!;
+    h.ctx.settings.set({ order: 'snake' });
+    const snake = h.ctx.session.layer.order.sequences.snake;
+    // Same cell, new neighbors.
+    const next = h.ctx.registry.run('cell.next');
+    expect(next).toMatchObject({
+      kind: 'cell',
+      cell: { id: snake.cells[(snake.cells.indexOf(here) + 1) % snake.cells.length] },
+    });
+  });
+
+  it('passes the motion settings to the map and follows changes', async () => {
+    h = await makeHarness({ motion: false, jumpShare: 0.3 });
+    h.manager.enter(createReadingOrderMode());
+    expect(h.surface.last('setMotion')).toEqual([{ animate: false, jumpShare: 0.3 }]);
+    h.ctx.settings.set({ motion: true });
+    expect(h.surface.last('setMotion')).toEqual([{ animate: true, jumpShare: 0.3 }]);
+    // The announcement says where the focus went whether or not the view animates.
+    h.ctx.registry.run('cell.next');
+    expect(h.lastSaid()).toMatch(/Cell 2 of 10: /);
+  });
+
   it('changing layer starts again at that layer’s first cell', async () => {
     h = await makeHarness();
-    h.manager.enter(createSegmentationMode());
+    h.manager.enter(createReadingOrderMode());
     h.ctx.registry.run('cell.next');
     h.ctx.registry.run('cell.enter');
     h.press('l');
@@ -137,8 +251,19 @@ describe('segmentation', () => {
   });
 
   it('removes everything on exit', async () => {
-    await expectCleanTeardown(createSegmentationMode);
+    await expectCleanTeardown(createReadingOrderMode);
     h = await makeHarness();
+  });
+});
+
+describe('movement sensitivity', () => {
+  it('a move longer than the set share of the view width travels; motion off always cuts', () => {
+    const base = { viewWidthPx: 1000, jumpShare: 0.5, animate: true };
+    expect(planMove({ ...base, distancePx: 400 })).toBe('glide');
+    expect(planMove({ ...base, distancePx: 501 })).toBe('travel');
+    expect(planMove({ ...base, distancePx: 501, jumpShare: 0.8 })).toBe('glide');
+    expect(planMove({ ...base, distancePx: null })).toBe('glide');
+    expect(planMove({ ...base, distancePx: 5000, animate: false })).toBe('cut');
   });
 });
 
@@ -474,7 +599,7 @@ describe('mode manager', () => {
     for (const profile of ['keyboard', 'switch2'] as const) {
       h = await makeHarness({ profile });
       for (const make of [
-        createSegmentationMode,
+        createReadingOrderMode,
         createDirectionMode,
         () => createFocusRegionMode(),
       ]) {
@@ -494,7 +619,7 @@ describe('mode manager', () => {
   it('entering a second mode exits the first and starts a fresh log', async () => {
     h = await makeHarness();
     const manager: ModeManager = h.manager;
-    manager.enter(createSegmentationMode());
+    manager.enter(createReadingOrderMode());
     h.press('ArrowRight');
     expect(h.ctx.registry.has('cell.next')).toBe(true);
     manager.enter(createDirectionMode());

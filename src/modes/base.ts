@@ -13,6 +13,7 @@ import {
   whereText,
 } from '../describe/phrases';
 import { EXIT_INPUT, findBinding, inputToken, type Binding } from '../input/profiles';
+import type { Settings } from '../session/settings';
 import type { Mode, ModeContext } from './types';
 
 /** Keyboard bindings every mode shares. The stage is an application region and lists them. */
@@ -129,6 +130,8 @@ export interface StartOptions {
   extensions?: Partial<Record<CommandId, CommandHandler>>;
   /** Map feedback for a result. Runs before the announcement. */
   render?(result: CommandResult): void;
+  /** Called after a setting changed and the shared plumbing has taken it in. */
+  onSettings?(settings: Settings, previous: Settings): void;
 }
 
 const HOST_ATTRIBUTES = ['role', 'aria-label', 'aria-roledescription', 'tabindex'] as const;
@@ -160,6 +163,19 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
       else host.setAttribute(name, value);
     }
   });
+
+  // Settings every mode shares: the order of the layer and how the view moves.
+  const takeSettings = (s: Settings): void => {
+    ctx.session.orderKind = s.order;
+    ctx.surface.setMotion({ animate: s.motion, jumpShare: s.jumpShare });
+  };
+  takeSettings(settings.get());
+  undo.push(
+    settings.subscribe((s, previous) => {
+      takeSettings(s);
+      options.onSettings?.(s, previous);
+    }),
+  );
 
   for (const [id, handler] of Object.entries(options.extensions ?? {})) {
     undo.push(registry.register(id as CommandId, handler!));

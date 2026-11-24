@@ -1,0 +1,367 @@
+// Mode: reading-order (docs/DESIGN.md section 5.2). It replaces Milestone 1's "segmentation".
+// Structure: grid cells in rows, read left to right and top to bottom, from order.json.
+// Two levels: move between non-empty cells, then go into a cell and step through features.
+// Feature steps do not stop at the end of a cell: they carry on into the next cell.
+
+import { layerDef } from '../data/catalog';
+import type { CellFacts, CommandHandler, CommandId, CommandResult } from '../commands/types';
+import type { CellEntry, FeatureId, LonLat } from '../data/types';
+import {
+  cellMoveText,
+  cellText,
+  movedText,
+  readingStepText,
+  type StepTransition,
+} from '../describe/phrases';
+import type { Binding } from '../input/profiles';
+import { ORDER_LABELS } from '../session/settings';
+import {
+  COMMON_COMMANDS,
+  announceCore,
+  commonKeyboardBindings,
+  helpFromBindings,
+  renderCore,
+  startMode,
+} from './base';
+import type { Mode, ModeContext } from './types';
+
+type Level = 'cells' | 'features';
+
+const key = (
+  input: string,
+  when: Level,
+  command: CommandId,
+  keyLabel: string,
+  does: string,
+  args = {},
+): Binding => ({ profile: 'keyboard', input, when, command, keyLabel, does, args });
+
+const BINDINGS: Binding[] = [
+  key('ArrowRight', 'cells', 'cell.next', 'Right or Down arrow', 'Next cell'),
+  key('ArrowDown', 'cells', 'cell.next', 'Right or Down arrow', 'Next cell'),
+  key('ArrowLeft', 'cells', 'cell.prev', 'Left or Up arrow', 'Previous cell'),
+  key('ArrowUp', 'cells', 'cell.prev', 'Left or Up arrow', 'Previous cell'),
+  key('Enter', 'cells', 'cell.enter', 'Enter', 'Go into the cell'),
+  key('ArrowRight', 'features', 'focus.next', 'Right or Down arrow', 'Next place'),
+  key('ArrowDown', 'features', 'focus.next', 'Right or Down arrow', 'Next place'),
+  key('ArrowLeft', 'features', 'focus.prev', 'Left or Up arrow', 'Previous place'),
+  key('ArrowUp', 'features', 'focus.prev', 'Left or Up arrow', 'Previous place'),
+  key('Enter', 'features', 'info.describe', 'Enter', 'Describe the place', { level: 'standard' }),
+  key('Backspace', 'features', 'cell.exit', 'Backspace', 'Back to the cells'),
+  ...commonKeyboardBindings({ zoomKeys: true }),
+  {
+    profile: 'switch2',
+    input: 'switch1',
+    when: 'cells',
+    command: 'cell.next',
+    keyLabel: 'Switch 1 (Space)',
+    does: 'Next cell',
+  },
+  {
+    profile: 'switch2',
+    input: 'switch2',
+    when: 'cells',
+    command: 'cell.enter',
+    keyLabel: 'Switch 2 (Enter)',
+    does: 'Go into the cell',
+  },
+  {
+    profile: 'switch2',
+    input: 'switch1',
+    when: 'features',
+    command: 'focus.next',
+    keyLabel: 'Switch 1 (Space)',
+    does: 'Next place',
+  },
+  {
+    profile: 'switch2',
+    input: 'switch2',
+    when: 'features',
+    command: 'cell.exit',
+    keyLabel: 'Switch 2 (Enter)',
+    does: 'Back to the cells',
+  },
+];
+
+export function createReadingOrderMode(): Mode {
+  let ctx: ModeContext | null = null;
+  let stop: (() => void) | null = null;
+  let level: Level = 'cells';
+  /** The current cell. Cell ids are the same in every order, so this survives an order change. */
+  let cellId = '';
+  /** Where the view was last put, so the next change of view knows how far the move is. */
+  let shownAt: LonLat | null = null;
+  // Lookups built from order.json for the current layer and order.
+  let cellById = new Map<string, CellEntry>();
+  let place = new Map<FeatureId, { cell: string; row: number }>();
+  let gridRowFromTop = new Map<number, number>();
+
+  const seq = () => ctx!.session.sequence();
+
+  const sync = (): void => {
+    const order = ctx!.session.layer.order;
+    cellById = new Map(order.cells.map((c) => [c.id, c]));
+    const rowsTopDown = [...new Set(order.cells.map((c) => c.row))].sort((a, b) => b - a);
+    gridRowFromTop = new Map(rowsTopDown.map((row, i) => [row, i + 1]));
+    place = new Map();
+    for (const [cell, rows] of Object.entries(seq().rows)) {
+      rows.forEach((ids, row) => ids.forEach((id) => place.set(id, { cell, row })));
+    }
+    if (!cellById.has(cellId)) cellId = seq().cells[0] ?? '';
+  };
+
+  const cellFacts = (id = cellId): CellFacts => {
+    const cell = cellById.get(id)!;
+    const ids = seq().cells;
+    return {
+      id: cell.id,
+      index: ids.indexOf(id) + 1,
+      total: ids.length,
+      count: cell.featureIds.length,
+      places: cell.places,
+      bbox: cell.bbox,
+      viewBbox: cell.viewBbox,
+      center: cell.center,
+      gridRow: gridRowFromTop.get(cell.row) ?? 1,
+    };
+  };
+
+  const toCells = (): void => {
+    level = 'cells';
+    ctx!.session.scope = null;
+    ctx!.session.setFocus(null, false);
+  };
+
+  const moveCell = (command: 'cell.next' | 'cell.prev'): CommandResult => {
+    const ids = seq().cells;
+    const total = ids.length;
+    if (total === 0) return { kind: 'blocked', command, reason: 'empty' };
+    if (level === 'features') toCells();
+    const from = cellById.get(cellId)!;
+    const next = ids.indexOf(cellId) + (command === 'cell.next' ? 1 : -1);
+    const wrapped = next < 0 || next >= total;
+    cellId = ids[(next + total) % total]!;
+    const rowChanged = !wrapped && cellById.get(cellId)!.row !== from.row;
+    return { kind: 'cell', command, cell: cellFacts(), wrapped, rowChanged };
+  };
+
+  const extensions: Partial<Record<CommandId, CommandHandler>> = {
+    'cell.next': () => moveCell('cell.next'),
+    'cell.prev': () => moveCell('cell.prev'),
+    'cell.enter': () => {
+      const command = 'cell.enter';
+      if (level === 'features') return { kind: 'blocked', command, reason: 'already-in-cell' };
+      const first = seq().rows[cellId]?.[0]?.[0];
+      if (first === undefined) return { kind: 'blocked', command, reason: 'empty' };
+      const session = ctx!.session;
+      level = 'features';
+      session.setFocus(first, false);
+      return { kind: 'cellEntered', command, cell: cellFacts(), first: session.facts(first) };
+    },
+    'cell.exit': () => {
+      const command = 'cell.exit';
+      if (level === 'cells') return { kind: 'blocked', command, reason: 'not-in-cell' };
+      toCells();
+      return { kind: 'cellExited', command, cell: cellFacts() };
+    },
+  };
+
+  /** Outline a cell and bring it into view, following the focus from where the view was. */
+  const showCell = (cell: CellFacts, target: LonLat = cell.center): void => {
+    const surface = ctx!.surface;
+    surface.outline(cell.bbox);
+    // The view holds the cell and the ring of cells around it.
+    surface.fit([cell.viewBbox], shownAt ? { from: shownAt, to: target } : undefined);
+    shownAt = target;
+  };
+
+  type Moved = Extract<CommandResult, { kind: 'moved' }>;
+
+  /** What a step crossed: a row of features, a cell, a row of cells, or the end of the layer. */
+  const transition = (result: Moved): StepTransition => {
+    const forward = result.command !== 'focus.prev';
+    const a = result.from ? place.get(result.from.id) : undefined;
+    const b = place.get(result.to.id);
+    if (!a || !b) {
+      return { forward, wrapped: false, cell: null, cellRowChanged: false, rowChanged: false };
+    }
+    const cellChanged = a.cell !== b.cell;
+    return {
+      forward,
+      wrapped: result.wrapped === true,
+      cell: cellChanged ? cellFacts(b.cell) : null,
+      cellRowChanged: cellChanged && cellById.get(a.cell)!.row !== cellById.get(b.cell)!.row,
+      rowChanged: !cellChanged && a.row !== b.row,
+    };
+  };
+
+  const render = (result: CommandResult): void => {
+    const surface = ctx!.surface;
+    switch (result.kind) {
+      case 'cell':
+      case 'cellExited':
+        surface.highlight(null);
+        showCell(result.cell);
+        break;
+      case 'cellEntered':
+        showCell(result.cell, result.first.point);
+        surface.highlight(result.first);
+        break;
+      case 'moved': {
+        // Any move to a feature is feature browsing, and the view follows it into its cell.
+        level = 'features';
+        surface.highlight(result.to);
+        const to = place.get(result.to.id);
+        if (to && to.cell !== cellId) {
+          cellId = to.cell;
+          showCell(cellFacts(), result.to.point);
+        } else if (!shownAt) {
+          showCell(cellFacts(), result.to.point);
+        } else {
+          shownAt = result.to.point;
+        }
+        break;
+      }
+      case 'layerChanged':
+        // A new layer has its own cells: start again at the first one.
+        cellId = '';
+        shownAt = null;
+        sync();
+        toCells();
+        renderCore(result, ctx!);
+        if (seq().cells.length) showCell(cellFacts());
+        break;
+      default:
+        renderCore(result, ctx!);
+    }
+  };
+
+  const mode: Mode = {
+    id: 'reading-order',
+    label: 'Reading order',
+    summary:
+      'The map is cut into a grid of cells and read like a page: left to right, then top to ' +
+      'bottom. You step through the cells, go into one, and step through the places in the ' +
+      'same order. Steps carry on from one cell into the next.',
+    layers: {
+      structure:
+        'Grid cells in rows. Cells, and the places inside a cell, are ordered left to right, ' +
+        'then top to bottom. Places at nearly the same height count as one row.',
+      navigation:
+        'Next and previous cell; go into a cell; next and previous place, carrying on into ' +
+        'the next cell; back out to the cells.',
+      description:
+        'Cell: where it is and how many places. Place: name and city. A new row, a new cell ' +
+        'and the end of the layer are always said.',
+      input: 'Arrow keys, Enter and Backspace; two switches (move, select); or one switch.',
+      visual:
+        'The cell is outlined and the view follows it. A long move zooms out, pans and zooms ' +
+        'back in.',
+    },
+    commands: [
+      ...COMMON_COMMANDS,
+      'cell.next',
+      'cell.prev',
+      'cell.enter',
+      'cell.exit',
+      'focus.next',
+      'focus.prev',
+      'view.zoom',
+      'view.fitFocus',
+    ],
+    bindings: BINDINGS,
+    context: () => level,
+    help: (profile) => helpFromBindings(BINDINGS, profile, level),
+    embedded: {
+      hint: 'Map of places, read in rows. Press Enter to use the map. Escape leaves it.',
+    },
+
+    announce(result, c) {
+      const { verbosity } = c.settings.get();
+      const noun = layerDef(c.session.layerId).noun;
+      switch (result.kind) {
+        case 'cell':
+          return cellMoveText(result, noun, verbosity);
+        case 'cellEntered': {
+          const first = movedText(
+            {
+              kind: 'moved',
+              command: 'cell.enter',
+              via: 'order',
+              from: null,
+              to: result.first,
+            },
+            verbosity,
+          );
+          return verbosity === 'brief' ? first : 'In the cell. ' + first;
+        }
+        case 'cellExited':
+          return (
+            (verbosity === 'brief' ? '' : 'Back to the cells. ') +
+            cellText(result.cell, noun, verbosity)
+          );
+        case 'moved':
+          return result.via === 'order'
+            ? readingStepText(result, transition(result), verbosity)
+            : announceCore(result, c, mode);
+        case 'layerChanged': {
+          const head = announceCore(result, c, mode) ?? '';
+          return seq().cells.length ? head + ' ' + cellText(cellFacts(), noun, verbosity) : head;
+        }
+        default:
+          return announceCore(result, c, mode);
+      }
+    },
+
+    enter(c) {
+      ctx = c;
+      level = 'cells';
+      cellId = '';
+      shownAt = null;
+      c.session.scope = null;
+      c.session.setFocus(null, false);
+      stop = startMode(mode, c, {
+        extensions,
+        render,
+        onSettings(settings, previous) {
+          // A new order keeps the current cell and place; only what comes next changes.
+          if (settings.order !== previous.order) sync();
+        },
+      });
+      sync();
+      c.surface.setFocusLayer(c.session.layerId);
+      const noun = layerDef(c.session.layerId).noun;
+      const total = seq().cells.length;
+      if (total === 0) {
+        c.announcer.announce('Reading order. This layer is empty.');
+        return;
+      }
+      const cell = cellFacts();
+      showCell(cell);
+      const { verbosity, order } = c.settings.get();
+      c.announcer.announce(
+        verbosity === 'brief'
+          ? cellText(cell, noun, verbosity)
+          : 'Reading order. ' +
+              c.session.layer.features.size +
+              ' ' +
+              noun.many +
+              ' in ' +
+              total +
+              ' cells' +
+              (order === 'reading'
+                ? ', read left to right, then top to bottom. '
+                : ', in the order: ' + ORDER_LABELS[order].toLowerCase() + '. ') +
+              cellText(cell, noun, verbosity),
+      );
+    },
+
+    exit() {
+      stop?.();
+      stop = null;
+      if (ctx) ctx.session.scope = null;
+      ctx = null;
+    },
+  };
+  return mode;
+}

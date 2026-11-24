@@ -9,7 +9,7 @@ import { modeChoices, renderPage } from './layout';
 
 const CONTEXT_LABEL: Record<string, string> = {
   cells: 'Moving between cells',
-  features: 'Inside a cell',
+  features: 'Stepping through places',
 };
 
 function keyTable(mode: Mode, profile: InputProfileId): HTMLElement {

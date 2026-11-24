@@ -20,40 +20,40 @@ const expectAtTarget = async (page: Page): Promise<void> => {
   await expect(page.getByTestId('caption')).toContainText(TARGET);
 };
 
-test.describe('segmentation: reach Belmont Library', () => {
-  test('keyboard', async ({ page }, info) => {
-    await openStage(page, 'segmentation', { input: 'keyboard' });
-    const keys = new Presser(page);
-    // Step through cells until the announcement names Belmont.
-    for (let i = 0; i < 20 && !(await probe.lastSaid(page)).includes('Belmont'); i++) {
-      await keys.press('ArrowRight');
-    }
-    expect(await probe.lastSaid(page)).toMatch(/^Cell \d+ of 10: .*Belmont/);
-    await keys.press('Enter');
-    for (let i = 0; i < 20 && (await probe.focus(page))?.label !== TARGET; i++) {
-      await keys.press('ArrowRight');
-    }
-    await expectAtTarget(page);
-    expect(await probe.lastSaid(page)).toContain('Belmont Library, in Belmont.');
-    await reportInputs(page, info, 'segmentation, keyboard', keys);
-  });
+// Reading order is measured in each of its three orders, so they can be compared.
+for (const order of ['reading', 'snake', 'hilbert'] as const) {
+  test.describe('reading-order (' + order + ' order): reach Belmont Library', () => {
+    const run = async (page: Page, move: string, select: string): Promise<Presser> => {
+      const keys = new Presser(page);
+      // Step through cells until the announcement names Belmont, then go in and step on.
+      for (let i = 0; i < 20 && !(await probe.lastSaid(page)).includes('Belmont'); i++) {
+        await keys.press(move);
+      }
+      expect(await probe.lastSaid(page)).toMatch(/Cell \d+ of 10: .*Belmont/);
+      await keys.press(select);
+      for (let i = 0; i < 20 && (await probe.focus(page))?.label !== TARGET; i++) {
+        await keys.press(move);
+      }
+      await expectAtTarget(page);
+      return keys;
+    };
 
-  test('two switches', async ({ page }, info) => {
-    await openStage(page, 'segmentation', { input: 'switch2' });
-    const keys = new Presser(page);
-    for (let i = 0; i < 20 && !(await probe.lastSaid(page)).includes('Belmont'); i++) {
-      await keys.press(SWITCH.move);
-    }
-    await keys.press(SWITCH.select);
-    for (let i = 0; i < 20 && (await probe.focus(page))?.label !== TARGET; i++) {
-      await keys.press(SWITCH.move);
-    }
-    await expectAtTarget(page);
-    const log = await probe.log(page);
-    expect(new Set(log.map((e) => e.source?.input))).toEqual(new Set(['switch1', 'switch2']));
-    await reportInputs(page, info, 'segmentation, two switches', keys);
+    test('keyboard', async ({ page }, info) => {
+      await openStage(page, 'reading-order', { input: 'keyboard', query: { order } });
+      const keys = await run(page, 'ArrowRight', 'Enter');
+      expect(await probe.lastSaid(page)).toContain('Belmont Library, in Belmont.');
+      await reportInputs(page, info, 'reading-order (' + order + '), keyboard', keys);
+    });
+
+    test('two switches', async ({ page }, info) => {
+      await openStage(page, 'reading-order', { input: 'switch2', query: { order } });
+      const keys = await run(page, SWITCH.move, SWITCH.select);
+      const log = await probe.log(page);
+      expect(new Set(log.map((e) => e.source?.input))).toEqual(new Set(['switch1', 'switch2']));
+      await reportInputs(page, info, 'reading-order (' + order + '), two switches', keys);
+    });
   });
-});
+}
 
 test.describe('direction: reach Belmont Library', () => {
   const route = directionRoute();

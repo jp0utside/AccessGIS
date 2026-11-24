@@ -95,9 +95,10 @@ describe('command registry', () => {
 });
 
 describe('core commands', () => {
-  it('focus.next and focus.prev follow the Hilbert order and wrap', async () => {
+  it('focus.next and focus.prev follow the layer order and wrap', async () => {
     const { registry, session } = await setup();
-    const order = session.layer.order.order;
+    const order = session.sequence().order;
+    expect(order).toEqual(session.layer.order.sequences.reading.order);
     const first = registry.run('focus.next');
     expect(first).toMatchObject({ kind: 'moved', via: 'order', from: null });
     expect(session.focusId).toBe(order[0]);
@@ -187,7 +188,7 @@ describe('core commands', () => {
     const result = registry.run('layer.next');
     expect(result).toMatchObject({ kind: 'layerChanged', layerId: 'caltrain-stations', count: 33 });
     expect(session.scope).toBeNull();
-    expect(session.focusId).toBe(session.layer.order.order[0]);
+    expect(session.focusId).toBe(session.sequence().order[0]);
     expect(registry.run('layer.select', { layerId: 'nope' })).toMatchObject({ kind: 'blocked' });
   });
 

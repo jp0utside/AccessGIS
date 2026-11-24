@@ -159,6 +159,85 @@ export function cellText(cell: CellFacts, noun: Noun, verbosity: Verbosity): str
   );
 }
 
+type CellMove = Extract<CommandResult, { kind: 'cell' }>;
+
+/** A move between cells. A new row of cells and the end of the layer are always said. */
+export function cellMoveText(result: CellMove, noun: Noun, verbosity: Verbosity): string {
+  const forward = result.command !== 'cell.prev';
+  let lead = '';
+  if (result.wrapped) {
+    lead = forward
+      ? 'End of the layer. Back to the first cell. '
+      : 'Start of the layer. Back to the last cell. ';
+  } else if (result.rowChanged) {
+    lead = forward ? 'Next row. ' : 'Previous row. ';
+  }
+  return lead + cellText(result.cell, noun, verbosity);
+}
+
+/** What a step in the reading order crossed, looked up from order.json by the mode. */
+export interface StepTransition {
+  forward: boolean;
+  /** The step went past the end of the layer and started again. */
+  wrapped: boolean;
+  /** The cell the step entered, when it left the old one. */
+  cell: CellFacts | null;
+  /** The new cell is in another row of cells. */
+  cellRowChanged: boolean;
+  /** Same cell, another row of features. */
+  rowChanged: boolean;
+}
+
+/**
+ * A step from feature to feature in the reading order.
+ * In a row: "Belmont Library, in Belmont. 21 of 34."
+ * To a new row: "Next row. South, 1.4 miles: Redwood City Main Library, in Redwood City."
+ * To a new cell: "Next cell. Cell 9 of 10: Menlo Park. East, 3 miles: ..."
+ * The drop to a new row and the end of the layer are said at every verbosity.
+ */
+export function readingStepText(result: Moved, t: StepTransition, verbosity: Verbosity): string {
+  const { to } = result;
+  const brief = verbosity === 'brief';
+  const parts: string[] = [];
+  if (t.wrapped) {
+    parts.push(
+      t.forward ? 'End of the layer. Back to the start.' : 'Start of the layer. Back to the end.',
+    );
+  } else if (t.cellRowChanged || t.rowChanged) {
+    parts.push(t.forward ? 'Next row.' : 'Previous row.');
+  } else if (t.cell) {
+    parts.push(t.forward ? 'Next cell.' : 'Previous cell.');
+  }
+  if (t.cell) {
+    const where = t.cell.places.length ? joinList(t.cell.places) : 'no named place';
+    parts.push(
+      brief
+        ? 'Cell ' + t.cell.index + '.'
+        : 'Cell ' + t.cell.index + ' of ' + t.cell.total + ': ' + where + '.',
+    );
+  }
+  if (brief) {
+    parts.push(to.label);
+    return parts.join(' ');
+  }
+  const name = to.label + placeText(to, verbosity) + '.';
+  const jumped = t.wrapped || t.cell !== null || t.rowChanged;
+  if (jumped && result.distanceM !== undefined && result.bearingDeg !== undefined) {
+    parts.push(
+      capitalize(directionWord(bearingDirection(result.bearingDeg))) +
+        ', ' +
+        distanceText(result.distanceM) +
+        ': ' +
+        name,
+    );
+  } else {
+    parts.push(name);
+  }
+  if (result.position) parts.push(result.position.index + ' of ' + result.position.total + '.');
+  if (verbosity === 'full') parts.push(nearestText(to));
+  return parts.filter(Boolean).join(' ');
+}
+
 type Described = Extract<CommandResult, { kind: 'described' }>;
 
 export function describedText(result: Described): string {
@@ -226,6 +305,9 @@ const BLOCKED_TEXT: Record<BlockedReason, string> = {
   'no-results': 'No results to step through.',
   'query-failed': 'The search did not work. Try again.',
   'bad-arguments': 'That did not work.',
+  'menu-closed': 'The menu is closed.',
+  'not-scanning': 'Scanning is only used with one switch.',
+  'cannot-pin': 'This item cannot be pinned.',
 };
 
 type Blocked = Extract<CommandResult, { kind: 'blocked' }>;

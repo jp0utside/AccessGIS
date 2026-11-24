@@ -21,6 +21,14 @@ export const NOT_YET_AVAILABLE: CommandId[] = [
   'filter.set',
   'filter.clear',
   'mode.settings',
+  'menu.open',
+  'menu.close',
+  'menu.next',
+  'menu.prev',
+  'menu.select',
+  'menu.pin',
+  'scan.toggle',
+  'scan.speed',
 ];
 
 export function registerCoreCommands(registry: CommandRegistry, session: Session): () => void {
@@ -44,7 +52,10 @@ export function registerCoreCommands(registry: CommandRegistry, session: Session
     }
     const from = session.focusFacts();
     const toId = ids[next]!;
-    const link = from ? session.linkBetween(from.id, toId) : null;
+    // The step's distance and bearing were computed in the build step, for the layer's order
+    // or for a neighbor link.
+    const hops = session.scope ? null : session.sequence()[forward ? 'next' : 'prev'];
+    const link = from ? (hops?.[String(from.id)] ?? session.linkBetween(from.id, toId)) : null;
     session.setFocus(toId);
     return {
       kind: 'moved',
@@ -62,7 +73,7 @@ export function registerCoreCommands(registry: CommandRegistry, session: Session
     if (!layerId || !session.scenario.layers.has(layerId))
       return { kind: 'blocked', command, reason: 'unknown-layer' };
     session.setLayer(layerId);
-    const first = session.layer.order.order[0];
+    const first = session.sequence().order[0];
     if (first !== undefined) session.setFocus(first, false);
     const def = layerDef(layerId);
     return {

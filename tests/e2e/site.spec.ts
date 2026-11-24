@@ -67,14 +67,14 @@ test.describe('accessibility scans (axe-core, WCAG 2.1 A and AA)', () => {
 test.describe('routes', () => {
   test('home links to every mode, and the explainer opens the stage', async ({ page }) => {
     await page.goto('/');
-    for (const label of ['Focus region', 'Segmentation', 'Direction']) {
+    for (const label of ['Focus region', 'Reading order', 'Direction']) {
       await expect(page.getByRole('heading', { level: 3, name: label })).toBeVisible();
     }
-    await page.getByRole('heading', { level: 3, name: 'Segmentation' }).getByRole('link').click();
-    await expect(page).toHaveURL(/\/modes\/segmentation\?scenario=starter$/);
+    await page.getByRole('heading', { level: 3, name: 'Reading order' }).getByRole('link').click();
+    await expect(page).toHaveURL(/\/modes\/reading-order\?scenario=starter$/);
     await expect(page.getByRole('table')).toHaveCount(2);
     await page.getByTestId('open-stage').click();
-    await expect(page).toHaveURL(/\/modes\/segmentation\/stage\?/);
+    await expect(page).toHaveURL(/\/modes\/reading-order\/stage\?/);
     await expect(page.getByTestId('stage')).toHaveAttribute('data-ready', 'true');
   });
 
@@ -86,6 +86,19 @@ test.describe('routes', () => {
       'not an official County of San Mateo website',
     );
     await expect(page.locator('img')).toHaveCount(0);
+  });
+
+  test('the old segmentation routes redirect to reading order and keep the query', async ({
+    page,
+  }) => {
+    await page.goto('/modes/segmentation?scenario=starter');
+    await expect(page).toHaveURL(/\/modes\/reading-order\?scenario=starter$/);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Reading order');
+    await page.goto('/modes/segmentation/stage?scenario=starter&map=off&input=switch2');
+    await expect(page).toHaveURL(/\/modes\/reading-order\/stage\?.*input=switch2/);
+    await expect(page.getByTestId('stage')).toHaveAttribute('data-ready', 'true');
+    await page.goto('/example-page?mode=segmentation&map=off');
+    await expect(page).toHaveURL(/example-page\?mode=reading-order&map=off$/);
   });
 
   test('an unknown mode is a not-found page', async ({ page }) => {
@@ -142,7 +155,7 @@ test.describe('test stage', () => {
   });
 
   test('input profile control switches the bindings and is kept in the URL', async ({ page }) => {
-    await openStage(page, 'segmentation');
+    await openStage(page, 'reading-order');
     await page.getByLabel('Simulate my input').selectOption('switch2');
     await expect(page).toHaveURL(/input=switch2/);
     expect(await probe.lastSaid(page)).toBe(
@@ -158,13 +171,13 @@ test.describe('test stage', () => {
   });
 
   test('verbosity control changes what is announced', async ({ page }) => {
-    await openStage(page, 'segmentation');
+    await openStage(page, 'reading-order');
     await page.keyboard.press('ArrowRight');
-    expect(await probe.lastSaid(page)).toMatch(/^Cell 2 of 10: .+\. \d+ librar/);
+    expect(await probe.lastSaid(page)).toMatch(/^(Next row\. )?Cell 2 of 10: .+\. \d+ librar/);
     await page.getByLabel('Verbosity').selectOption('brief');
     await page.getByTestId('map-host').focus();
     await page.keyboard.press('ArrowRight');
-    expect(await probe.lastSaid(page)).toMatch(/^Cell 3: [^.]+$/);
+    expect(await probe.lastSaid(page)).toMatch(/^(Next row\. )?Cell 3: [^.]+$/);
   });
 
   test('screen off hides the map from sight but the mode keeps working', async ({ page }) => {
@@ -183,8 +196,49 @@ test.describe('test stage', () => {
     await expect(page.getByTestId('caption')).toContainText('miles:');
   });
 
+  test('movement sensitivity: a long step travels, a short one glides, motion off cuts', async ({
+    page,
+  }) => {
+    // Four stage loads with the real map.
+    test.slow();
+    const lastMove = () => page.locator('.map-view').getAttribute('data-last-move');
+    // Step through the places until the long step west from Millbrae into the fourth cell.
+    const stepToNextCell = async (): Promise<void> => {
+      await page.keyboard.press('Enter');
+      for (let i = 0; i < 20; i++) {
+        // Let the view settle first: the length of a step is measured on screen.
+        if (/Cell \d+ of 10/.test(await probe.lastSaid(page))) await page.waitForTimeout(900);
+        await page.keyboard.press('ArrowRight');
+        if (/Cell 4 of 10: /.test(await probe.lastSaid(page))) return;
+      }
+      throw new Error('never reached the fourth cell');
+    };
+    // A low threshold: the step is far longer than a tenth of the view.
+    await openStage(page, 'reading-order', { map: 'on', query: { jump: '0.1' } });
+    await mapSettled(page);
+    await stepToNextCell();
+    await expect.poll(lastMove).toBe('travel');
+    // The highest threshold: the same step is short, so the view only glides.
+    await openStage(page, 'reading-order', { map: 'on', query: { jump: '1' } });
+    await mapSettled(page);
+    await stepToNextCell();
+    await expect.poll(lastMove).toBe('glide');
+    // Motion off in the settings: the view cuts, and the announcement still says where.
+    await openStage(page, 'reading-order', { map: 'on', query: { jump: '0.1', motion: 'off' } });
+    await mapSettled(page);
+    await stepToNextCell();
+    await expect.poll(lastMove).toBe('cut');
+    expect(await probe.lastSaid(page)).toMatch(/Cell \d+ of 10: .+ [A-Z][a-z]+, [\d.]+ miles?: /);
+    // The system setting "reduce motion" does the same without the stage setting.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await openStage(page, 'reading-order', { map: 'on', query: { jump: '0.1' } });
+    await mapSettled(page);
+    await stepToNextCell();
+    await expect.poll(lastMove).toBe('cut');
+  });
+
   test('the map draws and is closed to input of its own', async ({ page }) => {
-    await openStage(page, 'segmentation', { map: 'on' });
+    await openStage(page, 'reading-order', { map: 'on' });
     await mapSettled(page);
     expect(await page.evaluate(() => window.__lab!.mapState())).toBe('ready');
     const map = page.locator('.map-view arcgis-map');
@@ -272,7 +326,7 @@ test.describe('embedded map on the example page', () => {
   });
 
   test('works with two switches', async ({ page }) => {
-    await page.goto('/example-page?mode=segmentation&input=switch2&map=off');
+    await page.goto('/example-page?mode=reading-order&input=switch2&map=off');
     await expect(page.getByTestId('embedded-map')).toHaveAttribute('data-ready', 'true');
     await page.getByTestId('map-host').focus();
     await page.keyboard.press('Enter');

@@ -27,6 +27,16 @@ export const CORE_COMMANDS = [
   'mode.help',
   'mode.settings',
   'mode.exit',
+  // The command menu (docs/DESIGN.md section 2).
+  'menu.open',
+  'menu.close',
+  'menu.next',
+  'menu.prev',
+  'menu.select',
+  'menu.pin',
+  // One-switch auto-scan.
+  'scan.toggle',
+  'scan.speed',
 ] as const;
 
 /** Extension commands are namespaced by the mode that owns them. */
@@ -64,6 +74,10 @@ export interface CommandArgs {
   delta?: number;
   /** view.setStep: meters. */
   size?: number;
+  /** menu.select and menu.pin: act on this item instead of the one the cursor is on. */
+  itemId?: string;
+  /** menu.open: the page to open on. */
+  page?: string;
 }
 
 /** Facts about one feature, taken from the snapshot and decoration files. */
@@ -92,6 +106,30 @@ export interface CellFacts {
   places: string[];
   bbox: BBox;
   viewBbox: BBox;
+  center: LonLat;
+  /** Row of cells, counted from the top, starting at 1. */
+  gridRow: number;
+}
+
+/** One row of the command menu as it is shown and said. */
+export interface MenuItemFacts {
+  id: string;
+  label: string;
+  /** The current value, for a setting. */
+  value?: string;
+  pinned?: boolean;
+}
+
+/** The whole state of the command menu after a menu command. Views draw from this. */
+export interface MenuFacts {
+  open: boolean;
+  page: string;
+  title: string;
+  /** Pinned items first, then the rest, in the order they are scanned. */
+  items: MenuItemFacts[];
+  pinnedCount: number;
+  /** Index into items of the item the cursor is on, or -1. */
+  index: number;
 }
 
 export type BlockedReason =
@@ -110,7 +148,10 @@ export type BlockedReason =
   | 'max-size'
   | 'no-results'
   | 'query-failed'
-  | 'bad-arguments';
+  | 'bad-arguments'
+  | 'menu-closed'
+  | 'not-scanning'
+  | 'cannot-pin';
 
 interface Base {
   command: CommandId;
@@ -132,6 +173,10 @@ export type CommandResult =
       direction?: Direction8;
       position?: { index: number; total: number };
       wrapped?: boolean;
+      /** Attribute facts, when the mode shows full information on landing. */
+      attributes?: Fact[];
+      /** How many ways lead on from the new place (arrows in the arrow picker). */
+      choices?: number;
     })
   | (Base & { kind: 'blocked'; reason: BlockedReason; direction?: Direction8 })
   | (Base & { kind: 'described'; feature: FeatureFacts; level: DescribeLevel; attributes: Fact[] })
@@ -167,7 +212,7 @@ export type CommandResult =
     })
   | (Base & { kind: 'help' })
   | (Base & { kind: 'exit' })
-  | (Base & { kind: 'cell'; cell: CellFacts; wrapped: boolean })
+  | (Base & { kind: 'cell'; cell: CellFacts; wrapped: boolean; rowChanged: boolean })
   | (Base & { kind: 'cellEntered'; cell: CellFacts; first: FeatureFacts })
   | (Base & { kind: 'cellExited'; cell: CellFacts })
   | (Base & {
@@ -198,16 +243,46 @@ export type CommandResult =
       /** Names from the live response, in service order. */
       names: string[];
     })
-  | (Base & { kind: 'scanItem'; label: string; index: number; total: number });
+  | (Base & { kind: 'scanItem'; label: string; index: number; total: number })
+  | (Base & {
+      kind: 'around';
+      feature: FeatureFacts;
+      layerId: string;
+      layerName: string;
+      noun: Noun;
+      items: { label: string; distanceM: number; bearingDeg: number }[];
+    })
+  | (Base & {
+      kind: 'containedBy';
+      feature: FeatureFacts;
+      zones: { layerId: string; noun: string; names: string[] }[];
+    })
+  | (Base & {
+      kind: 'menu';
+      action: 'opened' | 'closed' | 'item' | 'page' | 'changed' | 'pinned' | 'unpinned' | 'note';
+      menu: MenuFacts;
+      /** The item the action was about. */
+      item?: MenuItemFacts;
+      /** Extra text for the action, already phrased by the menu from its own facts. */
+      note?: string;
+    })
+  | (Base & { kind: 'scan'; action: 'paused' | 'resumed' | 'speed'; scanMs: number });
 
 export type ResultKind = CommandResult['kind'];
 
-export type InputProfileId = 'keyboard' | 'switch2';
+export type InputProfileId = 'keyboard' | 'switch2' | 'switch1';
 
-/** Which physical input caused a command, for counting inputs per task. */
+/** Which input caused a command, for counting inputs per task. */
 export interface InputSource {
   profile: InputProfileId;
+  /** The input token: a key name, "switch1", "switch2", "pointer", or "scan" for a scan tick. */
   input: string;
+  /** Set when a press pattern, not a plain press, ran the command. */
+  pattern?: 'long-hold' | 'multi-press';
+  /** For a multi-press pattern: how many presses made it up. */
+  presses?: number;
+  /** True for the auto-scan timer: the command ran with no physical input. */
+  auto?: boolean;
 }
 
 export interface LogEntry {

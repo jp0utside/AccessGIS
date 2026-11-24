@@ -19,11 +19,13 @@ import {
   type ContextEntry,
   type Direction8,
   type FeatureId,
+  type Hop,
   type IndexEntry,
   type LonLat,
   type NeighborEntry,
   type NeighborLink,
   type OrderFile,
+  type OrderSequence,
   type SalienceFile,
   type ZoneHit,
 } from '../src/data/types';
@@ -351,6 +353,53 @@ export function hilbertIndex(order: number, x: number, y: number): number {
 
 const FINE_ORDER = 10;
 
+/**
+ * Split features into rows for the reading order. Features are taken from north to south. A
+ * row starts at its northernmost feature and takes every feature whose point is no more than
+ * `bandM` south of it, so points whose y values differ only slightly are side by side. Each
+ * row is then ordered from west to east.
+ */
+export function rowsOf(
+  entries: Pick<IndexEntry, 'id' | 'point'>[],
+  bandM: number,
+  mPerDegLat: number,
+): FeatureId[][] {
+  const sorted = [...entries].sort(
+    (a, b) => b.point[1] - a.point[1] || a.point[0] - b.point[0] || a.id - b.id,
+  );
+  const rows: Pick<IndexEntry, 'id' | 'point'>[][] = [];
+  let anchorLat = Infinity;
+  for (const f of sorted) {
+    if (rows.length === 0 || (anchorLat - f.point[1]) * mPerDegLat > bandM) {
+      rows.push([]);
+      anchorLat = f.point[1];
+    }
+    rows[rows.length - 1]!.push(f);
+  }
+  return rows.map((row) =>
+    row
+      .sort((a, b) => a.point[0] - b.point[0] || b.point[1] - a.point[1] || a.id - b.id)
+      .map((f) => f.id),
+  );
+}
+
+function hopsOf(order: FeatureId[], pointOf: (id: FeatureId) => LonLat) {
+  const next: Record<string, Hop> = {};
+  const prev: Record<string, Hop> = {};
+  const hop = (a: FeatureId, b: FeatureId): Hop => {
+    const d = distanceM(pointOf(a), pointOf(b));
+    return {
+      distanceM: roundM(d),
+      bearingDeg: roundDeg(d < 1 ? 0 : bearingDeg(pointOf(a), pointOf(b))),
+    };
+  };
+  order.forEach((id, i) => {
+    next[String(id)] = hop(id, order[(i + 1) % order.length]!);
+    prev[String(id)] = hop(id, order[(i - 1 + order.length) % order.length]!);
+  });
+  return { next, prev };
+}
+
 export function buildOrder(
   def: LayerDef,
   index: IndexEntry[],
@@ -422,6 +471,10 @@ export function buildOrder(
         id,
         col: g.col,
         row: g.row,
+        center: [
+          roundCoord(w + (g.col + 0.5) * dLon),
+          roundCoord(s + (g.row + 0.5) * dLat),
+        ] as LonLat,
         hilbert: hilbertIndex(gridOrder, g.col, g.row),
         bbox: cellBox(g.col, g.row, g.col, g.row),
         viewBbox: cellBox(g.col - 1, g.row - 1, g.col + 1, g.row + 1),
@@ -434,7 +487,58 @@ export function buildOrder(
   // Feature order follows the cells, so stepping never leaves a cell before it is finished.
   const order = cells.flatMap((c) => c.featureIds);
 
-  return { cellSizeM: def.cellSizeM, bbox, center, gridCols, gridRows, features, order, cells };
+  // The three orders (docs/DESIGN.md section 4). Cells are rows of the grid, top to bottom.
+  const byId = new Map(index.map((f) => [f.id, f]));
+  const pointOf = (id: FeatureId): LonLat => byId.get(id)!.point;
+  const cellRows = [...new Set(cells.map((c) => c.row))].sort((a, b) => b - a);
+  const sequence = (kind: 'reading' | 'snake' | 'hilbert'): OrderSequence => {
+    const cellIds: string[] = [];
+    const rows: Record<string, FeatureId[][]> = {};
+    if (kind === 'hilbert') {
+      for (const c of cells) {
+        cellIds.push(c.id);
+        rows[c.id] = [c.featureIds];
+      }
+    } else {
+      cellRows.forEach((gridRow, rowNumber) => {
+        // Snake: every second row of cells runs east to west, and so do the rows inside them.
+        const reversed = kind === 'snake' && rowNumber % 2 === 1;
+        const inRow = cells.filter((c) => c.row === gridRow).sort((a, b) => a.col - b.col);
+        if (reversed) inRow.reverse();
+        for (const c of inRow) {
+          const bands = rowsOf(
+            c.featureIds.map((id) => byId.get(id)!),
+            def.rowBandM,
+            mPerDegLat,
+          );
+          cellIds.push(c.id);
+          rows[c.id] =
+            kind === 'snake'
+              ? bands.map((band, i) => ((i % 2 === 1) !== reversed ? [...band].reverse() : band))
+              : bands;
+        }
+      });
+    }
+    const seqOrder = cellIds.flatMap((id) => rows[id]!.flat());
+    return { cells: cellIds, rows, order: seqOrder, ...hopsOf(seqOrder, pointOf) };
+  };
+
+  return {
+    cellSizeM: def.cellSizeM,
+    bbox,
+    center,
+    gridCols,
+    gridRows,
+    features,
+    order,
+    cells,
+    rowBandM: def.rowBandM,
+    sequences: {
+      reading: sequence('reading'),
+      snake: sequence('snake'),
+      hilbert: sequence('hilbert'),
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------

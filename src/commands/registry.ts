@@ -78,9 +78,12 @@ export class CommandRegistry {
     return this.entries;
   }
 
-  /** Number of commands that came from a physical input since the log was last cleared. */
+  /**
+   * Number of commands that came from a physical input since the log was last cleared.
+   * Auto-scan ticks are logged but are not inputs.
+   */
   inputCount(): number {
-    return this.entries.filter((e) => e.source !== null).length;
+    return this.entries.filter((e) => e.source !== null && !e.source.auto).length;
   }
 
   clearLog(): void {

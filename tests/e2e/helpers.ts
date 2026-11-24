@@ -5,7 +5,7 @@ import path from 'node:path';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import type { IndexFile, NeighborsFile, OrderFile } from '../../src/data/types';
 
-export const MODES = ['focus-region', 'segmentation', 'direction'] as const;
+export const MODES = ['focus-region', 'reading-order', 'direction'] as const;
 export const PROFILES = ['keyboard', 'switch2'] as const;
 export type ModeId = (typeof MODES)[number];
 export type ProfileId = (typeof PROFILES)[number];
@@ -48,11 +48,17 @@ export const probe = {
 export async function openStage(
   page: Page,
   mode: ModeId,
-  options: { input?: ProfileId; map?: 'on' | 'off'; verbosity?: string } = {},
+  options: {
+    input?: ProfileId;
+    map?: 'on' | 'off';
+    verbosity?: string;
+    query?: Record<string, string>;
+  } = {},
 ): Promise<void> {
   const params = new URLSearchParams({ scenario: 'starter', map: options.map ?? 'off' });
   if (options.input) params.set('input', options.input);
   if (options.verbosity) params.set('verbosity', options.verbosity);
+  for (const [name, value] of Object.entries(options.query ?? {})) params.set(name, value);
   await page.goto('/modes/' + mode + '/stage?' + params.toString());
   await expect(page.getByTestId('stage')).toHaveAttribute('data-ready', 'true');
   await expect(page.getByTestId('map-host')).toBeFocused();

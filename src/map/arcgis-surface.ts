@@ -10,6 +10,7 @@ import esriConfig from '@arcgis/core/config';
 import Graphic from '@arcgis/core/Graphic';
 import EsriMap from '@arcgis/core/Map';
 import Extent from '@arcgis/core/geometry/Extent';
+import Point from '@arcgis/core/geometry/Point';
 import SpatialReference from '@arcgis/core/geometry/SpatialReference';
 import GeoJSONLayer from '@arcgis/core/layers/GeoJSONLayer';
 import GraphicsLayer from '@arcgis/core/layers/GraphicsLayer';
@@ -19,7 +20,14 @@ import { layerDef } from '../data/catalog';
 import { DATA_ROOT } from '../data/load';
 import type { BBox, Direction8, ScenarioData } from '../data/types';
 import { hexToRgb, readFocusStyle, type FocusStyle } from '../a11y/focus-style';
-import type { MapSurface } from './surface';
+import {
+  planMove,
+  type ArrowSpec,
+  type MapSurface,
+  type MotionOptions,
+  type MoveKind,
+  type Travel,
+} from './surface';
 
 // Layers are drawn in ink only (docs/UI.md, map styling). They differ by marker shape and by
 // line style, never by color. Diamonds are kept for neighbors on offer in the arrow picker.
@@ -81,12 +89,19 @@ export class ArcgisSurface implements MapSurface {
   private readonly layers = new Map<string, GeoJSONLayer>();
   private readonly marks = new GraphicsLayer({ listMode: 'hide' });
   private readonly shapes = new Map<string, Promise<Map<number, Rings>>>();
-  private readonly slots: Record<'highlight' | 'candidate' | 'outline' | 'region', Graphic[]> = {
+  private readonly slots: Record<
+    'highlight' | 'candidate' | 'outline' | 'region' | 'arrows',
+    Graphic[]
+  > = {
     highlight: [],
     candidate: [],
     outline: [],
     region: [],
+    arrows: [],
   };
+  private motion: MotionOptions = { animate: true, jumpShare: 0.5 };
+  /** Goes up with every change of view, so a slow move never overrides a newer one. */
+  private moves = 0;
   private destroyed = false;
   /** Colors and widths from the style sheet, so map marks match the page focus styles. */
   private style: FocusStyle = readFocusStyle();
@@ -192,10 +207,25 @@ export class ArcgisSurface implements MapSurface {
     return new Extent({ xmin: w, ymin: s, xmax: e, ymax: n, spatialReference: { wkid: 4326 } });
   }
 
-  private goTo(view: MapView, target: unknown): Promise<unknown> {
+  private animated(): boolean {
+    return this.motion.animate && !reducedMotion();
+  }
+
+  private goTo(view: MapView, target: unknown, duration = 250): Promise<unknown> {
     return view
-      .goTo(target as never, reducedMotion() ? { animate: false } : { duration: 250 })
+      .goTo(target as never, this.animated() ? { duration } : { animate: false })
       .catch(() => undefined);
+  }
+
+  /** Distance on screen between two places, in px, or null when the view cannot say. */
+  private screenDistance(view: MapView, travel: Travel): number | null {
+    const at = (p: [number, number]) =>
+      view.toScreen(new Point({ longitude: p[0], latitude: p[1] }));
+    const a = at(travel.from);
+    const b = at(travel.to);
+    if (!a || !b) return null;
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    return Number.isFinite(d) ? d : null;
   }
 
   private setSlot(slot: keyof ArcgisSurface['slots'], graphics: Graphic[]): void {
@@ -402,9 +432,41 @@ export class ArcgisSurface implements MapSurface {
     });
   }
 
-  fit(boxes: BBox[]): void {
+  arrows(arrows: ArrowSpec[] | null): void {
+    void arrows;
+  }
+
+  setMotion(options: MotionOptions): void {
+    this.motion = options;
+  }
+
+  fit(boxes: BBox[], travel?: Travel): void {
     if (boxes.length === 0) return;
-    this.run((view) => this.goTo(view, this.extentOf(boxes).expand(1.25)));
+    this.run(async (view) => {
+      const move = ++this.moves;
+      const target = this.extentOf(boxes).expand(1.25);
+      const kind: MoveKind = planMove({
+        distancePx: travel ? this.screenDistance(view, travel) : null,
+        viewWidthPx: view.width,
+        jumpShare: this.motion.jumpShare,
+        animate: this.animated(),
+      });
+      const distancePx = travel ? this.screenDistance(view, travel) : null;
+      this.container.dataset.lastMove = kind;
+      this.container.dataset.lastMovePx = distancePx === null ? '' : String(Math.round(distancePx));
+      if (kind === 'travel' && travel) {
+        // Zoom out until both ends of the move are in view, then go in on the new place.
+        const both = this.extentOf([
+          [travel.from[0], travel.from[1], travel.from[0], travel.from[1]],
+          [travel.to[0], travel.to[1], travel.to[0], travel.to[1]],
+        ]).union(target);
+        await this.goTo(view, both.expand(1.15), 450);
+        if (move !== this.moves || this.destroyed) return;
+        await this.goTo(view, target, 450);
+        return;
+      }
+      await this.goTo(view, target);
+    });
   }
 
   zoom(dir: 'in' | 'out'): void {

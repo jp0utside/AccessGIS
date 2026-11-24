@@ -61,10 +61,42 @@ export interface NeighborsFile {
   features: Record<string, NeighborEntry>;
 }
 
+export const ORDER_KINDS = ['reading', 'snake', 'hilbert'] as const;
+/**
+ * reading: rows top to bottom, left to right within a row.
+ * snake: rows top to bottom, alternating direction.
+ * hilbert: along a Hilbert curve (the Milestone 1 order).
+ */
+export type OrderKind = (typeof ORDER_KINDS)[number];
+
+/** Distance and bearing from one feature to another, computed in the build step. */
+export interface Hop {
+  distanceM: number;
+  bearingDeg: number;
+}
+
+/** One way of ordering a layer: its cells, the features in each cell, and every step. */
+export interface OrderSequence {
+  /** Ids of the non-empty cells, in order. */
+  cells: string[];
+  /** For each cell, its features as rows. Features in one row count as side by side. */
+  rows: Record<string, FeatureId[][]>;
+  /** All feature ids in order: cell by cell, row by row. */
+  order: FeatureId[];
+  /** From each feature to the next one in this order. The last one leads to the first. */
+  next: Record<string, Hop>;
+  /** From each feature to the previous one in this order. The first one leads to the last. */
+  prev: Record<string, Hop>;
+}
+
 export interface CellEntry {
   id: string;
+  /** Column from the west edge, starting at 0. */
   col: number;
+  /** Row from the south edge, starting at 0. */
   row: number;
+  /** The middle of the cell. */
+  center: LonLat;
   /** Position of the cell along the Hilbert curve over the grid. */
   hilbert: number;
   bbox: BBox;
@@ -88,6 +120,9 @@ export interface OrderFile {
   order: FeatureId[];
   /** Non-empty cells in Hilbert order. */
   cells: CellEntry[];
+  /** Features in one cell whose label points lie within this many meters north to south are one row. */
+  rowBandM: number;
+  sequences: Record<OrderKind, OrderSequence>;
 }
 
 export interface ZoneHit {
