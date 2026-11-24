@@ -7,14 +7,14 @@ import { MODE_IDS, createMode } from '../modes';
 import type { Mode } from '../modes/types';
 import { settingsFromQuery } from '../session/settings';
 import { startFromQuery } from '../stage/lab';
-import { h, modeUrl } from './dom';
+import { homeUrl } from '../site/paths';
+import { exampleUrl, h, modeUrl } from './dom';
 import { DEFAULT_SCENARIO, renderPage } from './layout';
 
 export function renderExample(root: HTMLElement, mode: Mode, params: URLSearchParams): void {
   const settings = settingsFromQuery(params);
   const profile = settings.profile ?? 'keyboard';
-  const link = (modeId: string, input: string): string =>
-    '/example-page?' + new URLSearchParams({ mode: modeId, input }).toString();
+  const link = (modeId: string, input: string): string => exampleUrl(modeId, { input });
 
   renderPage(
     root,
@@ -49,7 +49,7 @@ export function renderExample(root: HTMLElement, mode: Mode, params: URLSearchPa
       'p',
       {},
       'The skip link before the map lands here. ',
-      h('a', { href: '/' }, 'Back to the lab overview'),
+      h('a', { href: homeUrl() }, 'Back to the lab overview'),
       '.',
     ),
     h('h2', {}, 'Try another setup'),

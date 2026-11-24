@@ -59,6 +59,8 @@ export interface MenuItemDef {
 export interface MenuPage {
   title: string;
   items(): MenuItemDef[];
+  /** The current value, when the page is listed as a row of another page. */
+  value?(): string;
 }
 
 export interface MenuDeps {
@@ -375,6 +377,18 @@ export class MenuController {
         value: String(s.pinned.length),
         act: { type: 'page', page: 'pins' },
       },
+      // The basemap key is not a setting (it is in no profile and no link), but this is where
+      // a visitor looks for it.
+      ...(this.extraPages.has('basemap')
+        ? [
+            {
+              id: 'basemap',
+              label: 'Basemap key',
+              value: this.extraPages.get('basemap')!.value?.(),
+              act: { type: 'page', page: 'basemap' },
+            } satisfies MenuItemDef,
+          ]
+        : []),
     ];
   }
 

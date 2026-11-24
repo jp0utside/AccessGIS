@@ -45,7 +45,7 @@ Read `docs/DESIGN.md` before changing architecture. Read `docs/DATA.md` before t
 
 - No county logos, seals or styling that could make the site look like an official county page. Example pages that contain an embedded map are labeled "Example page" at the top.
 - No AI service calls and no server code until the user approves them. Generated descriptions, when they come, are produced offline and stored as files.
-- Secrets: the ArcGIS basemap key is read from `VITE_ARCGIS_API_KEY` in `.env.local`, which is gitignored. Never commit a key or print it in logs.
+- Secrets: the site ships with no ArcGIS basemap key. Each visitor enters their own, and it is kept in the tab's `sessionStorage` only (`src/site/basemap-key.ts`). Never put a key in the code, a build variable, a settings profile, a shared link, a recording or an exported file, and never print it in logs.
 - If a decision depends on whether this is county work or personal work, ask the user; otherwise choose the more conservative option.
 
 ## Working conventions

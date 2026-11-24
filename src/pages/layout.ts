@@ -1,6 +1,8 @@
 // The shared page frame for every route except the full-screen stage.
 
 import { MODE_IDS, createMode } from '../modes';
+import { BasemapKeyStore } from '../site/basemap-key';
+import { homeUrl, href, keyUrl } from '../site/paths';
 import { exampleUrl, h, modeUrl } from './dom';
 
 export const SITE_NAME = 'Accessible Map Navigation Lab';
@@ -33,7 +35,7 @@ export function renderPage(
           { class: 'site-title' },
           h(
             'a',
-            { class: 'site-name', href: '/' },
+            { class: 'site-name', href: homeUrl() },
             'Accessible Map Navigation ',
             h('span', { class: 'marker' }, 'Lab'),
           ),
@@ -45,33 +47,58 @@ export function renderPage(
           h(
             'ul',
             {},
-            tab('overview', '/', 'Overview'),
+            tab('overview', homeUrl(), 'Overview'),
             tab('modes', modeUrl(firstMode, DEFAULT_SCENARIO), 'Modes'),
             tab('example', exampleUrl(firstMode), 'Example page'),
           ),
         ),
       ),
       h('div', { class: 'folder' }, h('main', { id: 'main', tabindex: '-1' }, ...content)),
-      h(
-        'footer',
-        { class: 'site-footer' },
-        h(
-          'p',
-          {},
-          'A personal, exploratory project. It is not an official County of San Mateo website ' +
-            'and it is not a proposed standard.',
-        ),
-        h('p', {}, 'Map data: County of San Mateo public GIS layers, used as static snapshots.'),
-        h(
-          'p',
-          {},
-          'Fonts: Space Grotesk and Lexend, under the SIL Open Font License (',
-          h('a', { href: '/fonts/SpaceGrotesk-OFL.txt' }, 'Space Grotesk license'),
-          ', ',
-          h('a', { href: '/fonts/Lexend-OFL.txt' }, 'Lexend license'),
-          ').',
-        ),
-      ),
+      siteFooter(),
+    ),
+  );
+}
+
+/** The sentence every page carries, the stage included. */
+export const PERSONAL_PROJECT =
+  'A personal, exploratory project. It is not an official County of San Mateo website ' +
+  'and it is not a proposed standard.';
+
+/**
+ * The footer of every page: what the site is, where the data and fonts come from, and the way
+ * to the basemap key. The stage shows the compact form, so it still says what the site is.
+ */
+export function siteFooter(options: { compact?: boolean } = {}): HTMLElement {
+  const here = location.pathname + location.search;
+  const inUse = new BasemapKeyStore().key() !== null;
+  const key = h(
+    'p',
+    {},
+    inUse ? 'Basemap: your ArcGIS key is in use in this tab. ' : 'Basemap: none. ',
+    h(
+      'a',
+      { href: keyUrl(here), 'data-testid': 'key-link' },
+      inUse ? 'Change or remove the basemap key' : 'Enter an ArcGIS basemap key',
+    ),
+    '.',
+  );
+  if (options.compact) {
+    return h('footer', { class: 'site-footer stage-footer' }, h('p', {}, PERSONAL_PROJECT), key);
+  }
+  return h(
+    'footer',
+    { class: 'site-footer' },
+    h('p', {}, PERSONAL_PROJECT),
+    h('p', {}, 'Map data: County of San Mateo public GIS layers, used as static snapshots.'),
+    key,
+    h(
+      'p',
+      {},
+      'Fonts: Space Grotesk and Lexend, under the SIL Open Font License (',
+      h('a', { href: href('/fonts/SpaceGrotesk-OFL.txt') }, 'Space Grotesk license'),
+      ', ',
+      h('a', { href: href('/fonts/Lexend-OFL.txt') }, 'Lexend license'),
+      ').',
     ),
   );
 }

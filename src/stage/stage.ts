@@ -9,7 +9,7 @@ import type { Mode, ModeContext } from '../modes/types';
 import { attribution } from '../pages/attribution';
 import { scenarioDef } from '../data/catalog';
 import { h, modeSelector, modeUrl, stageUrl } from '../pages/dom';
-import { SITE_NAME, modeChoices } from '../pages/layout';
+import { SITE_NAME, modeChoices, siteFooter } from '../pages/layout';
 import {
   LIMITS,
   VERBOSITIES,
@@ -23,7 +23,7 @@ import { benchmarkTask, tasksFor, type BenchmarkTask } from '../benchmark/tasks'
 import { createMode } from '../modes';
 import { SessionRecorder, taskResultText, watchStage } from '../session/recorder';
 import { TaskRunner } from '../session/task-runner';
-import { createLab, startFromQuery } from './lab';
+import { createLab, startFromQuery, watchBasemap } from './lab';
 import { sessionCard } from './session-card';
 import {
   detailsPanel,
@@ -103,6 +103,12 @@ export async function renderStage(
   const said = saidCard();
   const caption = said.caption;
   const status = h('p', { class: 'stage-status' }, 'Loading the data.');
+  // Shown only when the map had to go on without a basemap (a refused key, no answer).
+  const basemapNote = h('p', {
+    class: 'basemap-note',
+    hidden: true,
+    'data-testid': 'basemap-note',
+  });
   const menu = menuCard((id) => runMenuItem(id));
   const summary = settingsSummary();
   // Naming a profile needs typing, so it sits here for keyboard and pointer users. Switch
@@ -170,7 +176,14 @@ export async function renderStage(
     h(
       'div',
       { class: 'stage-body' },
-      h('section', { class: 'stage-main', 'aria-label': 'Map stage' }, views, said.card, status),
+      h(
+        'section',
+        { class: 'stage-main', 'aria-label': 'Map stage' },
+        views,
+        said.card,
+        basemapNote,
+        status,
+      ),
       h(
         'div',
         { class: 'stage-side', 'data-testid': 'stage-side' },
@@ -181,6 +194,10 @@ export async function renderStage(
       ),
     ),
   );
+  // Every page says what the site is, the stage included. The footer closes the side column,
+  // so it takes no height from the map.
+  const footer = siteFooter({ compact: true });
+  stage.querySelector('[data-testid="stage-side"]')!.append(footer);
   root.replaceChildren(stage);
 
   const leave = (): void => {
@@ -238,6 +255,10 @@ export async function renderStage(
 
   announcer.onAnnounce((a) => {
     caption.textContent = a.text;
+  });
+  watchBasemap(lab, (text) => {
+    basemapNote.textContent = text;
+    basemapNote.hidden = false;
   });
 
   // The command menu card is drawn from the menu's facts. A click on a row is the same
@@ -397,7 +418,7 @@ export async function renderStage(
       history.replaceState(null, '', location.pathname + '?' + next.toString());
     },
   });
-  stage.querySelector('[data-testid="stage-side"]')!.append(session.card);
+  footer.before(session.card);
   if (window.__lab) window.__lab.recording = () => recorder.recording;
   // "record=on" in the address turns recording on, unless a recording is already there.
   if (params.get(RECORD_PARAM) === 'on' && recorder.state === 'off') recorder.start();

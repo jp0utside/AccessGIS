@@ -1049,3 +1049,52 @@ html[data-cursor='large'] .list-body li.is-scanned {
     max-height: 16rem;
   }
 }
+
+/* The basemap key form: a plain labeled form (docs/DESIGN.md section 13.1). */
+.key-form {
+  display: grid;
+  gap: 8px;
+  max-width: 36rem;
+  margin-top: 16px;
+}
+.key-form label {
+  font-weight: 600;
+}
+.key-form .field {
+  width: 100%;
+  min-height: 44px;
+  margin: 0;
+}
+.key-form .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.key-form .quiet {
+  margin: 0;
+  color: var(--ink-quiet);
+}
+.form-status {
+  margin: 0;
+  min-height: 1.5em;
+  font-weight: 600;
+}
+
+/* The stage keeps a short footer: what the site is, and the way to the basemap key. */
+.stage-footer {
+  margin-top: 0;
+  padding: 8px 2px 0;
+  font-size: 0.85rem;
+}
+.stage-footer p {
+  margin: 0 0 4px;
+}
+
+/* Said when the map had to go on without a basemap. */
+.basemap-note {
+  margin: 0;
+  padding: 6px 10px;
+  border: var(--line-inactive);
+  border-radius: var(--radius-button);
+  background: var(--paper);
+}

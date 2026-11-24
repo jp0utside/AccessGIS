@@ -1,0 +1,57 @@
+# Checks every push, and puts the main branch on GitHub Pages.
+#
+# One-time setup: in the repository settings, under Pages, set "Source" to "GitHub Actions".
+#
+# The browser tests (Playwright) are not run here. Many of them wait for the map to draw,
+# which needs a graphics stack that hosted runners do not reliably have. Run them locally with
+# `npm run test:e2e` before merging.
+
+name: Check and deploy
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      # The build ends with a scan of its output for anything shaped like an ArcGIS key.
+      - run: npm run build
+        env:
+          # GitHub Pages serves this project at /<repository>/.
+          BASE_PATH: /${{ github.event.repository.name }}/
+      - if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

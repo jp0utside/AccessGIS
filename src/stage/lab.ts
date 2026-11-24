@@ -23,13 +23,16 @@ import { Session } from '../session/session';
 import { setUpProfiles, type ProfileSession } from '../session/profile-menu';
 import { ProfileStore, profileUrl, type Profile } from '../session/profiles';
 import { SettingsStore, type Settings } from '../session/settings';
+import { BASEMAP_MESSAGES, BasemapKeyStore } from '../site/basemap-key';
+import { keyUrl } from '../site/paths';
 
 export interface Lab {
   scenario: ScenarioData;
   ctx: ModeContext;
   manager: ModeManager;
   announcer: Announcer;
-  surface: MapSurface & Partial<Pick<LazySurface, 'state' | 'onState'>>;
+  surface: MapSurface &
+    Partial<Pick<LazySurface, 'state' | 'onState' | 'basemap' | 'onBasemap' | 'dropBasemap'>>;
   profiles: ProfileSession;
   /** The link to this stage setup, with the profile's name when one is in use. */
   shareUrl(): string;
@@ -92,6 +95,23 @@ declare global {
   }
 }
 
+/**
+ * Tell the visitor when the map had to go on without a basemap: the key was refused, or the
+ * basemap service did not answer. `show` puts the text on the page; it is also announced,
+ * after what was said last, so that it does not cut that off.
+ */
+export function watchBasemap(lab: Lab, show: (text: string) => void): void {
+  const tell = (state: LazySurface['basemap']): void => {
+    if (state !== 'rejected' && state !== 'unreachable') return;
+    const text = BASEMAP_MESSAGES[state];
+    show(text);
+    const said = lab.announcer.history[lab.announcer.history.length - 1]?.text ?? '';
+    lab.announcer.announce((said ? said + ' ' : '') + text);
+  };
+  lab.surface.onBasemap?.(tell);
+  if (lab.surface.basemap) tell(lab.surface.basemap);
+}
+
 export async function createLab(options: LabOptions): Promise<Lab> {
   const scenario = await loadScenario(options.scenarioId);
   const registry = new CommandRegistry();
@@ -117,6 +137,43 @@ export async function createLab(options: LabOptions): Promise<Lab> {
     start: options.start ?? null,
   };
   const manager = new ModeManager(ctx, { onLeave: options.onLeave });
+
+  // The basemap key: a row of the Settings page that opens a page of its own. The key itself
+  // is typed on the key page, because a menu cannot take text.
+  const keys = new BasemapKeyStore();
+  menu.addPage('basemap', {
+    title: 'Basemap key',
+    value: () => (keys.key() ? 'In use' : 'None'),
+    items: () => [
+      {
+        id: 'basemap-enter',
+        label: keys.key() ? 'Change the key' : 'Enter a key',
+        act: {
+          type: 'note',
+          text: () => {
+            location.assign(keyUrl(location.pathname + location.search));
+            return 'Opening the basemap key page.';
+          },
+        },
+      },
+      ...(keys.key()
+        ? [
+            {
+              id: 'basemap-remove',
+              label: 'Remove the key',
+              act: {
+                type: 'note' as const,
+                text: () => {
+                  keys.setNone();
+                  surface.dropBasemap?.();
+                  return 'The key was removed. The map shows no basemap.';
+                },
+              },
+            },
+          ]
+        : []),
+    ],
+  });
 
   const shareUrl = (name: string | null): string =>
     profileUrl(location.origin, options.modeId, scenario.id, settings.get(), name);

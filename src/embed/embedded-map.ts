@@ -6,7 +6,7 @@ import type { Mode } from '../modes/types';
 import { attribution } from '../pages/attribution';
 import { h } from '../pages/dom';
 import type { Settings } from '../session/settings';
-import { createLab } from '../stage/lab';
+import { createLab, watchBasemap } from '../stage/lab';
 import { detailsPanel, listCard, menuCard, menuHint, menuViewOf, saidCard } from '../stage/widgets';
 
 export interface EmbeddedMapOptions {
@@ -104,6 +104,9 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
       dataNote.replaceChildren(attribution(made.scenario, { compact: true }));
       made.announcer.onAnnounce((a) => {
         caption.textContent = a.text;
+      });
+      watchBasemap(made, (text) => {
+        dataNote.append(h('p', { class: 'basemap-note', 'data-testid': 'basemap-note' }, text));
       });
       const drawMenu = (): void => {
         menu.render(

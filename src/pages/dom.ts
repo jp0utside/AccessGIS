@@ -23,22 +23,8 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
-export function modeUrl(modeId: string, scenarioId: string): string {
-  return '/modes/' + modeId + '?scenario=' + encodeURIComponent(scenarioId);
-}
-
-export function stageUrl(
-  modeId: string,
-  scenarioId: string,
-  query: Record<string, string> = {},
-): string {
-  const params = new URLSearchParams({ scenario: scenarioId, ...query });
-  return '/modes/' + modeId + '/stage?' + params.toString();
-}
-
-export function exampleUrl(modeId: string): string {
-  return '/example-page?mode=' + encodeURIComponent(modeId);
-}
+// Addresses are built in one place, so the site can be served from a sub-path.
+export { exampleUrl, modeUrl, stageUrl } from '../site/paths';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 

@@ -1232,7 +1232,7 @@ describe('settings profiles', () => {
     const url = new URL(
       profileUrl('https://example.org', 'arrow-picker', 'starter', custom, 'My commute'),
     );
-    expect(url.pathname).toBe('/modes/arrow-picker/stage');
+    expect(url.pathname).toBe('/modes/arrow-picker/stage/');
     expect(url.searchParams.get('scenario')).toBe('starter');
     expect(url.searchParams.get('profile')).toBe('My commute');
     expect(new SettingsStore(settingsFromQuery(url.searchParams)).get()).toEqual(custom);
@@ -1316,7 +1316,7 @@ describe('settings profiles', () => {
     // Share: the link names the mode, the settings and the profile.
     select('profile-link');
     expect(copied).toHaveLength(1);
-    expect(copied[0]).toContain('/modes/reading-order/stage?');
+    expect(copied[0]).toContain('/modes/reading-order/stage/?');
     expect(copied[0]).toContain('verbosity=brief');
     expect(copied[0]).toContain('profile=Profile+1');
     // Delete, on its own page.

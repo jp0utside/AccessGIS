@@ -1,6 +1,7 @@
 // Loads a scenario from the static snapshot and decoration files in public/data/.
 // The app never queries county services here (see AGENTS.md, data rules).
 
+import { DATA_ROOT } from '../site/paths';
 import { decorationDir, scenarioDef } from './catalog';
 import type {
   AroundFile,
@@ -20,7 +21,7 @@ import type {
 /** Reads one JSON file given its path under the data root, for example "libraries/meta.json". */
 export type ReadJSON = (relativePath: string) => Promise<unknown>;
 
-export const DATA_ROOT = '/data';
+export { DATA_ROOT };
 
 export const fetchJSON: ReadJSON = async (relativePath) => {
   const res = await fetch(DATA_ROOT + '/' + relativePath);
