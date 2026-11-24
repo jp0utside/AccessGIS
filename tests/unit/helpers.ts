@@ -9,6 +9,7 @@ import { CommandRegistry } from '../../src/commands/registry';
 import { loadScenario, type ReadJSON } from '../../src/data/load';
 import type { ScenarioData } from '../../src/data/types';
 import { RecordingSurface } from '../../src/map/surface';
+import { MenuController } from '../../src/menu/menu';
 import { ModeManager } from '../../src/modes/manager';
 import type { Mode, ModeContext, PanelContent } from '../../src/modes/types';
 import { Session } from '../../src/session/session';
@@ -52,13 +53,16 @@ export async function makeHarness(settings: Partial<Settings> = {}): Promise<Har
   const surface = new RecordingSurface();
   const removeCore = registerCoreCommands(registry, session);
   const panel: Harness['panel'] = { content: null };
+  const store = new SettingsStore(settings);
+  const menu = new MenuController({ session, settings: store, registry, embedded: false });
   const ctx: ModeContext = {
     session,
     registry,
     announcer,
     surface,
+    menu,
     panel: { show: (content) => void (panel.content = content) },
-    settings: new SettingsStore(settings),
+    settings: store,
     host,
     embedded: false,
   };
@@ -139,6 +143,10 @@ export async function expectCleanTeardown(make: () => Mode): Promise<void> {
   h.press('ArrowRight');
   h.press('Enter');
   h.press('h');
+  // Leave with the command menu open on a sub page.
+  h.press('m');
+  h.ctx.registry.run('menu.select', { itemId: 'settings' });
+  expect(h.ctx.menu.isOpen).toBe(true);
   h.manager.exit();
 
   // Listeners: everything added was removed.
@@ -149,8 +157,9 @@ export async function expectCleanTeardown(make: () => Mode): Promise<void> {
   // Live regions: only the announcer's, and they are empty.
   expect(document.querySelectorAll('[aria-live]').length).toBe(liveBefore);
   for (const el of h.ctx.announcer.elements) expect(el.textContent).toBe('');
-  // The details panel is empty again.
+  // The details panel is empty again, and the command menu is closed.
   expect(h.panel.content).toBeNull();
+  expect(h.ctx.menu.isOpen).toBe(false);
   // The host is as it was, and nothing was left in the page.
   expect(h.host.getAttributeNames().sort().join(',')).toBe(attrsBefore);
   expect(document.body.querySelectorAll('*').length).toBe(nodesBefore);

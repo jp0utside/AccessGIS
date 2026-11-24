@@ -8,6 +8,7 @@ import { loadScenario } from '../data/load';
 import type { ScenarioData } from '../data/types';
 import { createLazySurface, type LazySurface } from '../map/lazy-surface';
 import { NullSurface, type MapSurface } from '../map/surface';
+import { MenuController } from '../menu/menu';
 import { ModeManager } from '../modes/manager';
 import { NULL_PANEL, type InfoPanel, type Mode, type ModeContext } from '../modes/types';
 import { Session } from '../session/session';
@@ -62,13 +63,16 @@ export async function createLab(options: LabOptions): Promise<Lab> {
   const announcer = getAnnouncer();
   const surface: Lab['surface'] =
     options.map === 'off' ? new NullSurface() : createLazySurface(options.mapContainer, scenario);
+  const settings = new SettingsStore(options.settings);
+  const menu = new MenuController({ session, settings, registry, embedded: options.embedded });
   const ctx: ModeContext = {
     session,
     registry,
     announcer,
     surface,
+    menu,
     panel: options.panel ?? NULL_PANEL,
-    settings: new SettingsStore(options.settings),
+    settings,
     host: options.host,
     embedded: options.embedded,
   };

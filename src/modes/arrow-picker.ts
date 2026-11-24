@@ -27,6 +27,7 @@ import {
   announceCore,
   commonKeyboardBindings,
   helpFromBindings,
+  menuBindings,
   renderCore,
   scanBindings,
   startMode,
@@ -72,7 +73,11 @@ const BINDINGS: Binding[] = [
     { command: 'arrow.next', does: 'Next arrow, clockwise' },
     { command: 'arrow.go', does: 'Go to the place the arrow points to' },
   ),
+  ...menuBindings(),
 ];
+
+/** With switches, the scroll has one more stop after the last arrow: the command menu. */
+const MENU_STOP = 'Command menu';
 
 export function createArrowPickerMode(): Mode {
   let ctx: ModeContext | null = null;
@@ -85,13 +90,23 @@ export function createArrowPickerMode(): Mode {
     id === null ? [] : (ctx!.session.layer.neighbors.features[String(id)]?.adjacent ?? []);
   const arrows = (): AdjacentLink[] => arrowsOf(ctx!.session.focusId);
 
+  /**
+   * Switch users have no key for the command menu, so their scroll ends with a stop for it.
+   * Keyboard users press M and their scroll has arrows only.
+   */
+  const hasMenuStop = (): boolean => ctx!.settings.get().profile !== 'keyboard';
+
   const offer = (command: 'arrow.next' | 'arrow.prev'): CommandResult => {
     const session = ctx!.session;
     if (session.focusId === null) return { kind: 'blocked', command, reason: 'no-focus' };
     const list = arrows();
-    if (list.length === 0) return { kind: 'blocked', command, reason: 'no-neighbor' };
-    if (command === 'arrow.next') arrowIndex = (arrowIndex + 1) % list.length;
-    else arrowIndex = (arrowIndex <= 0 ? list.length : arrowIndex) - 1;
+    const stops = list.length + (hasMenuStop() ? 1 : 0);
+    if (stops === 0) return { kind: 'blocked', command, reason: 'no-neighbor' };
+    if (command === 'arrow.next') arrowIndex = (arrowIndex + 1) % stops;
+    else arrowIndex = (arrowIndex <= 0 ? stops : arrowIndex) - 1;
+    if (arrowIndex === list.length) {
+      return { kind: 'scanItem', command, label: MENU_STOP, index: stops, total: stops };
+    }
     const link = list[arrowIndex]!;
     return {
       kind: 'candidate',
@@ -113,6 +128,11 @@ export function createArrowPickerMode(): Mode {
       const session = ctx!.session;
       const from = session.focusFacts();
       if (!from) return { kind: 'blocked', command, reason: 'no-focus' };
+      if (hasMenuStop() && arrowIndex === arrows().length) {
+        // The stop after the last arrow: open the command menu.
+        arrowIndex = -1;
+        return ctx!.registry.call('menu.open');
+      }
       const link = arrows()[arrowIndex];
       if (!link) return { kind: 'blocked', command, reason: 'no-candidate' };
       session.setFocus(link.id);
@@ -142,7 +162,7 @@ export function createArrowPickerMode(): Mode {
   };
 
   /** Draw the focused feature, its arrows and its full information. */
-  const showLanding = (focus: FeatureFacts, cameFrom: FeatureFacts | null): void => {
+  const showLanding = (focus: FeatureFacts, cameFrom: FeatureFacts | null, fit = true): void => {
     const c = ctx!;
     const { session, surface } = c;
     const list = arrows();
@@ -155,10 +175,12 @@ export function createArrowPickerMode(): Mode {
       }),
     );
     // The view holds the focus and every place an arrow leads to.
-    surface.fit(
-      [focus.bbox, ...list.map((link) => session.facts(link.id).bbox)],
-      cameFrom ? { from: cameFrom.point, to: focus.point } : undefined,
-    );
+    if (fit) {
+      surface.fit(
+        [focus.bbox, ...list.map((link) => session.facts(link.id).bbox)],
+        cameFrom ? { from: cameFrom.point, to: focus.point } : undefined,
+      );
+    }
     c.panel.show({
       kicker: 'You are at',
       title: focus.label,
@@ -208,6 +230,13 @@ export function createArrowPickerMode(): Mode {
       case 'candidate':
         showOffer(result);
         break;
+      case 'scanItem': {
+        // The menu stop: no arrow is on offer.
+        const focus = ctx!.session.focusFacts();
+        if (focus) showLanding(focus, null, false);
+        ctx!.panel.show({ kicker: 'After the last arrow', title: MENU_STOP, rows: [] });
+        break;
+      }
       case 'layerChanged':
         arrowIndex = -1;
         renderCore(result, ctx!);
@@ -252,12 +281,15 @@ export function createArrowPickerMode(): Mode {
     embedded: {
       hint: 'Map of places linked by arrows. Press Enter to use the map. Escape leaves it.',
     },
+    menuAccess: 'after the last arrow',
 
     announce(result, c) {
       const { verbosity } = c.settings.get();
       switch (result.kind) {
         case 'candidate':
           return candidateText(result, verbosity);
+        case 'scanItem':
+          return verbosity === 'brief' ? result.label : result.label + '. Select to open it.';
         case 'moved':
           return result.attributes
             ? landedText(

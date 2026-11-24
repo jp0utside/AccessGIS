@@ -1,7 +1,9 @@
 // The cards around a map (docs/UI.md): the "Said" caption, the command menu, the details panel
 // and the settings summary. Shared by the stage and the embedded map.
 
-import type { InfoPanel } from '../modes/types';
+import type { MenuFacts } from '../commands/types';
+import type { InfoPanel, Mode } from '../modes/types';
+import type { Settings } from '../session/settings';
 import { h } from '../pages/dom';
 
 /** The last announcement, shown for people who are not using speech. */
@@ -165,4 +167,32 @@ export function detailsPanel(): { card: HTMLElement; panel: InfoPanel } {
       },
     },
   };
+}
+
+/** The menu card's view of the command menu's facts. */
+export function menuViewOf(menu: MenuFacts, hint: string): MenuView {
+  const toView = (item: MenuFacts['items'][number], n: number): MenuItemView => ({
+    id: item.id,
+    label: item.label,
+    // A pinned item shows its number, which is also its key.
+    value: item.pinned ? String(n + 1) : item.value,
+  });
+  return {
+    title: menu.title,
+    hint,
+    open: menu.open,
+    pinned: menu.items.slice(0, menu.pinnedCount).map(toView),
+    items: menu.items.slice(menu.pinnedCount).map(toView),
+    scannedId: menu.index >= 0 ? (menu.items[menu.index]?.id ?? null) : null,
+  };
+}
+
+/** How to open the command menu with the current settings, for the card's corner. */
+export function menuHint(settings: Settings, mode: Mode | null): string {
+  if (settings.longHoldMs > 0 && settings.longHoldCommand === 'menu.open') return 'long press';
+  if (settings.multiCount >= 2 && settings.multiCommand === 'menu.open') {
+    return settings.multiCount + ' presses';
+  }
+  if (settings.profile === 'keyboard') return 'press M';
+  return mode?.menuAccess ?? '';
 }

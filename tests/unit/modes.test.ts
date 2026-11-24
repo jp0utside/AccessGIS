@@ -649,26 +649,32 @@ describe('focus-region', () => {
     h.press('Enter');
     expect(lastResult()).toMatchObject({ kind: 'blocked', reason: 'no-candidate' });
     h.press(' ');
-    expect(h.lastSaid()).toBe('Move north. 1 of 7.');
+    expect(h.lastSaid()).toBe('Move north. 1 of 8.');
     h.press('Enter');
     expect(lastResult()).toMatchObject({ kind: 'region', direction: 'N' });
     // One log entry per switch press, even though the action is a different command.
     expect(h.ctx.registry.inputCount()).toBe(3);
     for (let i = 0; i < 4; i++) h.press(' ');
-    expect(h.lastSaid()).toBe('Bigger. 5 of 7.');
+    expect(h.lastSaid()).toBe('Bigger. 5 of 8.');
     h.press('Enter');
     h.press('Enter');
     h.press(' ');
     h.press(' ');
-    expect(h.lastSaid()).toBe('List what is inside. 7 of 7.');
+    expect(h.lastSaid()).toBe('List what is inside. 7 of 8.');
     h.press('Enter');
     await settle();
     expect(lastResult().kind).toBe('regionListed');
     // With results, the scan offers one more action.
     h.press(' ');
-    expect(h.lastSaid()).toBe('Next result. 8 of 8.');
+    expect(h.lastSaid()).toBe('Next result. 8 of 9.');
     h.press('Enter');
     expect(lastResult()).toMatchObject({ kind: 'moved', command: 'focus.next' });
+    // The last action is the command menu, the switch user's way to everything else.
+    h.press(' ');
+    expect(h.lastSaid()).toBe('Command menu. 9 of 9.');
+    h.press('Enter');
+    expect(lastResult()).toMatchObject({ kind: 'menu', action: 'opened' });
+    expect(h.ctx.menu.isOpen).toBe(true);
   });
 
   it('builds the live query URL for the county service', () => {

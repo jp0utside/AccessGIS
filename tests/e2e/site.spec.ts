@@ -292,6 +292,130 @@ test.describe('test stage', () => {
   });
 });
 
+test.describe('command menu', () => {
+  const scanned = (page: Page) => page.locator('[data-testid="menu"] .is-scanned');
+
+  test('the card lists every command as a real button, and M opens it', async ({ page }) => {
+    await openStage(page, 'arrow-picker');
+    const menu = page.getByTestId('menu');
+    await expect(menu).toHaveAttribute('data-open', 'false');
+    await expect(menu.getByText('press M')).toBeVisible();
+    const rows = menu.getByRole('button');
+    await expect(rows).toHaveText([
+      'Describe',
+      'Where am I',
+      'What is around',
+      'Inside which zones',
+      'Change layerLibraries',
+      'Settings',
+      'Help',
+      'Close the menu',
+      'Leave the stage',
+    ]);
+    for (const row of await rows.all()) {
+      expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+    await expect(scanned(page)).toHaveCount(0);
+    await page.keyboard.press('m');
+    await expect(menu).toHaveAttribute('data-open', 'true');
+    await expect(scanned(page)).toHaveText('Describe');
+    await page.keyboard.press('ArrowDown');
+    await expect(scanned(page)).toHaveText('Where am I');
+    // Focus stays on the map: the cursor in the card is the scan highlight.
+    await expect(page.getByTestId('map-host')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(menu).toHaveAttribute('data-open', 'false');
+    await expect(page.getByTestId('caption')).toContainText('Westlake Branch Library. Inside');
+    expect(await probe.inputCount(page)).toBe(3);
+  });
+
+  test('a click on a row runs the command and is counted as an input', async ({ page }) => {
+    await openStage(page, 'arrow-picker');
+    await page.getByTestId('menu').getByRole('button', { name: 'Inside which zones' }).click();
+    expect(await probe.lastSaid(page)).toMatch(/^Westlake Branch Library is inside: /);
+    const log = await probe.log(page);
+    expect(log[log.length - 1]).toMatchObject({
+      command: 'menu.select',
+      source: { input: 'pointer' },
+    });
+    await page.getByTestId('menu').getByRole('button', { name: 'Leave the stage' }).click();
+    await expect(page).toHaveURL(/\/modes\/arrow-picker\?scenario=starter$/);
+  });
+
+  test('two switches can leave the stage through the menu, with no Escape key', async ({
+    page,
+  }) => {
+    await openStage(page, 'arrow-picker', { input: 'switch2', verbosity: 'brief' });
+    await expect(page.getByTestId('menu').getByText('after the last arrow')).toBeVisible();
+    for (let i = 0; i < 12 && (await probe.lastSaid(page)) !== 'Command menu'; i++) {
+      await page.keyboard.press('Space');
+    }
+    await page.keyboard.press('Enter');
+    for (let i = 0; i < 12 && (await probe.lastSaid(page)) !== 'Leave the stage.'; i++) {
+      await page.keyboard.press('Space');
+    }
+    await expect(scanned(page)).toHaveText('Leave the stage');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/\/modes\/arrow-picker\?scenario=starter$/);
+  });
+
+  test('pinned favorites sit on top with numbers, and are kept in the URL', async ({ page }) => {
+    await openStage(page, 'reading-order');
+    await page.keyboard.press('m');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('p');
+    await expect(page).toHaveURL(/pin=where/);
+    const menu = page.getByTestId('menu');
+    await expect(menu.locator('.pinned').getByRole('button')).toHaveText(['Where am I1']);
+    await expect(menu.getByText('Pinned', { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(page.getByTestId('stage')).toHaveAttribute('data-ready', 'true');
+    await expect(page.getByTestId('menu').locator('.pinned').getByRole('button')).toHaveText([
+      'Where am I1',
+    ]);
+    // The pinned group and the settings page pass the accessibility scan too.
+    await page.getByTestId('map-host').focus();
+    await page.keyboard.press('s');
+    await expect(page.getByTestId('menu').getByRole('heading')).toHaveText('Settings');
+    await expectNoViolations(page);
+  });
+
+  test('settings chosen in the menu apply at once and go to the URL', async ({ page }) => {
+    await openStage(page, 'reading-order');
+    await page.keyboard.press('s');
+    const menu = page.getByTestId('menu');
+    await menu.getByRole('button', { name: 'Speech' }).click();
+    await expect(page).toHaveURL(/verbosity=full/);
+    await expect(page.getByLabel('Verbosity')).toHaveValue('full');
+    await expect(page.getByTestId('settings-summary')).toContainText('Full');
+    await menu.getByRole('button', { name: 'Cursor size' }).click();
+    await expect(page).toHaveURL(/cursor=large/);
+    await expect(page.locator('html')).toHaveAttribute('data-cursor', 'large');
+    await menu.getByRole('button', { name: 'Press timing' }).click();
+    await menu.getByRole('button', { name: 'Long hold', exact: false }).first().click();
+    await expect(page).toHaveURL(/longhold=600/);
+    await expect(menu.getByText('long press')).toBeVisible();
+  });
+
+  test('on an example page the menu shows only while it is open', async ({ page }) => {
+    await page.goto('/example-page?mode=arrow-picker&map=off');
+    await expect(page.getByTestId('embedded-map')).toHaveAttribute('data-ready', 'true');
+    const menu = page.getByTestId('menu');
+    await expect(menu).toBeHidden();
+    await page.getByTestId('map-host').focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('m');
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole('button', { name: 'Leave the map' })).toBeVisible();
+    await expectNoViolations(page);
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('Enter');
+    expect(await probe.lastSaid(page)).toBe('You left the map.');
+    await expect(menu).toBeHidden();
+    await expect(page.getByTestId('map-host')).toBeFocused();
+  });
+});
+
 test.describe('embedded map on the example page', () => {
   for (const mode of MODES) {
     test(

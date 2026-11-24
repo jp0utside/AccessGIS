@@ -20,6 +20,7 @@ import {
   announceCore,
   commonKeyboardBindings,
   helpFromBindings,
+  menuBindings,
   renderCore,
   scanBindings,
   startMode,
@@ -78,12 +79,12 @@ const BINDINGS: Binding[] = [
     profile: 'switch2',
     input: 'switch2',
     when: 'features',
-    command: 'cell.exit',
+    command: 'menu.open',
     keyLabel: 'Switch 2 (Enter)',
-    does: 'Back to the cells',
+    does: 'Open the command menu for the place: describe, back to the cells, leave',
   },
   // One switch: the scan steps through the cells; the switch goes in. Inside, the scan steps
-  // through the places, on into the next cells, and the switch comes back out.
+  // through the places, on into the next cells, and the switch opens the command menu.
   ...scanBindings(
     'cells',
     { command: 'cell.next', does: 'Next cell' },
@@ -92,8 +93,12 @@ const BINDINGS: Binding[] = [
   ...scanBindings(
     'features',
     { command: 'focus.next', does: 'Next place' },
-    { command: 'cell.exit', does: 'Back to the cells' },
+    {
+      command: 'menu.open',
+      does: 'Open the command menu for the place: describe, back to the cells, leave',
+    },
   ),
+  ...menuBindings(),
 ];
 
 export function createReadingOrderMode(): Mode {
@@ -289,6 +294,18 @@ export function createReadingOrderMode(): Mode {
     embedded: {
       hint: 'Map of places, read in rows. Press Enter to use the map. Escape leaves it.',
     },
+    menuAccess: 'Select on a place',
+    // Inside a cell the menu offers the way back out, which the switches then no longer need.
+    menuItems: () =>
+      level === 'features'
+        ? [
+            {
+              id: 'cells',
+              label: 'Back to the cells',
+              act: { type: 'command', command: 'cell.exit' },
+            },
+          ]
+        : [],
 
     announce(result, c) {
       const { verbosity } = c.settings.get();

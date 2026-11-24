@@ -7,7 +7,7 @@ import { attribution } from '../pages/attribution';
 import { h } from '../pages/dom';
 import type { Settings } from '../session/settings';
 import { createLab } from '../stage/lab';
-import { detailsPanel, saidCard } from '../stage/widgets';
+import { detailsPanel, menuCard, menuHint, menuViewOf, saidCard } from '../stage/widgets';
 
 export interface EmbeddedMapOptions {
   mode: Mode;
@@ -41,6 +41,15 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
   );
   const said = saidCard();
   const details = detailsPanel();
+  // On a page the command menu only shows while it is open.
+  const menu = menuCard((itemId) => {
+    if (!lab?.manager.current) return;
+    lab.ctx.registry.run(
+      'menu.select',
+      { itemId },
+      { profile: lab.ctx.settings.get().profile, input: 'pointer' },
+    );
+  });
   const caption = said.caption;
   const hintText = h('p', { class: 'embed-hint', id: hintId }, hint);
   const dataNote = h('div', { class: 'embed-data' }, h('p', {}, 'Loading the data.'));
@@ -52,6 +61,7 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
     hintText,
     said.card,
     details.card,
+    menu.card,
     dataNote,
     h('span', { id: afterId, tabindex: '-1', class: 'after-map' }),
   );
@@ -77,6 +87,20 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
       made.announcer.onAnnounce((a) => {
         caption.textContent = a.text;
       });
+      const drawMenu = (): void => {
+        menu.render(
+          menuViewOf(
+            made.ctx.menu.facts(),
+            menuHint(made.ctx.settings.get(), made.manager.current),
+          ),
+        );
+      };
+      made.ctx.menu.onChange(drawMenu);
+      made.ctx.settings.subscribe((settings) => {
+        document.documentElement.dataset.cursor = settings.cursor;
+        drawMenu();
+      });
+      document.documentElement.dataset.cursor = made.ctx.settings.get().cursor;
       wrapper.dataset.ready = 'true';
     },
     (error) => {
@@ -100,7 +124,8 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
   host.addEventListener('focusout', (event) => {
     if (!lab?.manager.current) return;
     const next = event.relatedTarget as Node | null;
-    if (next && host.contains(next)) return;
+    // The command menu card belongs to the map: using it with a pointer does not leave.
+    if (next && (host.contains(next) || menu.card.contains(next))) return;
     lab.manager.exit();
     wrapper.dataset.active = 'false';
   });

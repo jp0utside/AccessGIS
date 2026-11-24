@@ -7,6 +7,7 @@ import type { CommandRegistry } from '../commands/registry';
 import type { CommandId, CommandResult, Fact, InputProfileId } from '../commands/types';
 import type { Binding } from '../input/profiles';
 import type { MapSurface } from '../map/surface';
+import type { MenuController, MenuItemDef } from '../menu/menu';
 import type { Session } from '../session/session';
 import type { SettingsStore } from '../session/settings';
 
@@ -33,6 +34,8 @@ export interface ModeContext {
   announcer: Announcer;
   surface: MapSurface;
   panel: InfoPanel;
+  /** The command menu. Its commands are registered while a mode runs. */
+  menu: MenuController;
   settings: SettingsStore;
   /** The element that holds keyboard focus while the mode runs. Bindings listen here only. */
   host: HTMLElement;
@@ -75,6 +78,10 @@ export interface Mode {
   context?(): string | undefined;
   /** Short spoken help for an input profile. */
   help(profile: InputProfileId): string;
+  /** Commands of this mode to offer on the command menu, for the current state. */
+  menuItems?(): MenuItemDef[];
+  /** How a switch user opens the command menu in this mode, in a few words, for the menu card. */
+  menuAccess?: string;
   embedded?: EmbeddedBehavior;
 }
 

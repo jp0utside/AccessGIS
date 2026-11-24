@@ -564,7 +564,7 @@ code {
   border-radius: 0;
   background: var(--paper);
 }
-.menu-list li:last-child .menu-item {
+.menu-list:not(.pinned) li:last-child .menu-item {
   border-bottom-color: transparent;
 }
 .menu-list.pinned .menu-item {
@@ -760,6 +760,32 @@ code {
 .screen-off-note {
   display: none;
 }
+/* On a wide screen the stage fits the window: the map fills the height and the side column
+   scrolls by itself, so opening the menu never moves the map. */
+@media (min-width: 900px) {
+  .stage {
+    overflow: hidden;
+  }
+  .stage-body {
+    flex-wrap: nowrap;
+  }
+  .stage-main {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .stage-map {
+    min-height: 0;
+  }
+  .stage-side {
+    flex: 0 0 320px;
+    min-height: 0;
+    overflow: auto;
+    /* Room for focus outlines inside the scrolling column. */
+    padding: 4px;
+    margin: -4px;
+  }
+}
+
 /* Screen off: the map is hidden from sight. Announcements and the caption carry on. */
 .stage.screen-off .stage-map {
   background: #000000;

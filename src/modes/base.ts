@@ -10,9 +10,12 @@ import type {
   InputProfileId,
 } from '../commands/types';
 import {
+  aroundText,
   blockedText,
+  containedByText,
   describedText,
   layerChangedText,
+  menuText,
   movedText,
   overviewText,
   scanText,
@@ -43,6 +46,8 @@ export function commonKeyboardBindings(options: { zoomKeys: boolean }): Binding[
     k('o', 'info.overview', 'O', 'Overview of the layer'),
     k('l', 'layer.next', 'L', 'Next layer'),
     k('b', 'focus.back', 'B', 'Back to the previous place'),
+    k('m', 'menu.open', 'M', 'Open the command menu'),
+    k('s', 'mode.settings', 'S', 'Open the settings'),
   ];
   if (options.zoomKeys) {
     bindings.push(
@@ -55,9 +60,70 @@ export function commonKeyboardBindings(options: { zoomKeys: boolean }): Binding[
   return bindings;
 }
 
+/** The binding context while the command menu is open. Only menu bindings act then. */
+export const MENU_CONTEXT = 'menu';
+
+/**
+ * How each input profile works the command menu once it is open. Every mode includes these, so
+ * the menu behaves the same everywhere and shows up in each mode's key tables and help.
+ */
+export function menuBindings(): Binding[] {
+  const k = (input: string, command: CommandId, keyLabel: string, does: string, args = {}) =>
+    ({ profile: 'keyboard', input, when: MENU_CONTEXT, command, args, keyLabel, does }) as const;
+  const NEXT = 'Down or Right arrow';
+  const PREV = 'Up or Left arrow';
+  return [
+    k('ArrowDown', 'menu.next', NEXT, 'Next item'),
+    k('ArrowRight', 'menu.next', NEXT, 'Next item'),
+    k('ArrowUp', 'menu.prev', PREV, 'Previous item'),
+    k('ArrowLeft', 'menu.prev', PREV, 'Previous item'),
+    k('Enter', 'menu.select', 'Enter or Space', 'Choose the item'),
+    k('Space', 'menu.select', 'Enter or Space', 'Choose the item'),
+    k('p', 'menu.pin', 'P', 'Pin the item to the top, or take the pin off'),
+    k('m', 'menu.close', 'M or Backspace', 'Close the menu'),
+    k('Backspace', 'menu.close', 'M or Backspace', 'Close the menu'),
+    ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) =>
+      k(String(n), 'menu.select', '1 to 9', 'Choose the pinned item with that number', {
+        itemId: '#' + n,
+      }),
+    ),
+    {
+      profile: 'switch2',
+      input: 'switch1',
+      when: MENU_CONTEXT,
+      command: 'menu.next',
+      keyLabel: 'Switch 1 (Space)',
+      does: 'Next item',
+    },
+    {
+      profile: 'switch2',
+      input: 'switch2',
+      when: MENU_CONTEXT,
+      command: 'menu.select',
+      keyLabel: 'Switch 2 (Enter)',
+      does: 'Choose the item',
+    },
+    ...scanBindings(
+      MENU_CONTEXT,
+      { command: 'menu.next', does: 'Next item' },
+      { command: 'menu.select', does: 'Choose the item' },
+    ),
+  ];
+}
+
 export const COMMON_COMMANDS: CommandId[] = [
   'mode.help',
   'mode.exit',
+  'mode.settings',
+  'menu.open',
+  'menu.close',
+  'menu.next',
+  'menu.prev',
+  'menu.select',
+  'menu.pin',
+  'info.around',
+  'info.containedBy',
+  'layer.select',
   'scan.toggle',
   'scan.speed',
   'info.whereAmI',
@@ -77,6 +143,8 @@ export function helpFromBindings(
   const parts: string[] = [];
   for (const b of bindings) {
     if (b.profile !== profile) continue;
+    // Menu bindings are only read out in the menu, and only they are read out there.
+    if ((b.when === MENU_CONTEXT) !== (context === MENU_CONTEXT)) continue;
     if (b.when !== undefined && context !== undefined && b.when !== context) continue;
     const text = b.keyLabel + ': ' + b.does + '.';
     if (seen.has(text)) continue;
@@ -107,9 +175,17 @@ export function announceCore(result: CommandResult, ctx: ModeContext, mode: Mode
     case 'view':
       return viewText(result);
     case 'help':
-      return mode.help(profile);
+      return ctx.menu.isOpen
+        ? helpFromBindings(mode.bindings, profile, MENU_CONTEXT)
+        : mode.help(profile);
     case 'scan':
       return scanText(result);
+    case 'around':
+      return aroundText(result);
+    case 'containedBy':
+      return containedByText(result);
+    case 'menu':
+      return menuText(result, verbosity);
     default:
       return null;
   }
@@ -167,8 +243,22 @@ const HOST_ATTRIBUTES = ['role', 'aria-label', 'aria-roledescription', 'tabindex
  * application role. Returns a function that removes every one of them.
  */
 export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = {}): () => void {
-  const { host, registry, announcer, settings } = ctx;
+  const { host, registry, announcer, settings, menu } = ctx;
   const undo: (() => void)[] = [];
+
+  /**
+   * The binding for an input now. While the command menu is open only the menu bindings act;
+   * otherwise only the mode's own.
+   */
+  const bindingFor = (profile: InputProfileId, token: string): Binding | null => {
+    const inMenu = menu.isOpen;
+    return findBinding(
+      mode.bindings.filter((b) => (b.when === MENU_CONTEXT) === inMenu),
+      profile,
+      token,
+      inMenu ? MENU_CONTEXT : mode.context?.(),
+    );
+  };
 
   for (const b of mode.bindings) {
     if (!mode.commands.includes(b.command)) {
@@ -212,7 +302,7 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
   const scanner = new Scanner({
     intervalMs: () => settings.get().scanMs,
     tick: () => {
-      const binding = findBinding(mode.bindings, 'switch1', SCAN_INPUT, mode.context?.());
+      const binding = bindingFor('switch1', SCAN_INPUT);
       if (!binding) return;
       registry.run(binding.command, binding.args ?? {}, {
         profile: 'switch1',
@@ -246,6 +336,23 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
       return { kind: 'scan', command, action: 'speed', scanMs: settings.get().scanMs };
     }),
   );
+  // The command menu: its commands exist while a mode runs, and the mode adds its own items.
+  menu.setModeHooks({
+    items: () => mode.menuItems?.() ?? [],
+    scanState: () =>
+      settings.get().profile === 'switch1' ? (scanner.paused ? 'paused' : 'running') : null,
+  });
+  undo.push(() => menu.setModeHooks(null));
+  undo.push(
+    registry.register('menu.open', ({ page }) => menu.open('menu.open', page)),
+    registry.register('mode.settings', () => menu.open('mode.settings', 'settings')),
+    registry.register('menu.close', () => menu.close('menu.close')),
+    registry.register('menu.next', () => menu.move('menu.next', 1)),
+    registry.register('menu.prev', () => menu.move('menu.prev', -1)),
+    registry.register('menu.select', ({ itemId }) => menu.select('menu.select', itemId)),
+    registry.register('menu.pin', ({ itemId }) => menu.pin('menu.pin', itemId)),
+  );
+
   // The scan only runs while the map has focus, so it never acts behind the person's back.
   const onFocusOut = (event: FocusEvent): void => {
     const next = event.relatedTarget as Node | null;
@@ -270,7 +377,7 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
       registry.run('scan.toggle', {}, { profile, input: token });
       return;
     }
-    const binding = findBinding(mode.bindings, profile, token, mode.context?.());
+    const binding = bindingFor(profile, token);
     if (!binding) return;
     registry.run(binding.command, binding.args ?? {}, { profile, input: token });
     // After a press the next item gets its full time.
@@ -302,10 +409,7 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
   /** True when the mode uses this input now, so the key is the mode's and not the page's. */
   const isBound = (token: string): boolean => {
     const profile = settings.get().profile;
-    return (
-      (profile === 'switch1' && scanner.paused) ||
-      findBinding(mode.bindings, profile, token, mode.context?.()) !== null
-    );
+    return (profile === 'switch1' && scanner.paused) || bindingFor(profile, token) !== null;
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {

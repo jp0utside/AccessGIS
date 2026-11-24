@@ -25,6 +25,7 @@ import {
   announceCore,
   commonKeyboardBindings,
   helpFromBindings,
+  menuBindings,
   renderCore,
   scanBindings,
   startMode,
@@ -82,6 +83,8 @@ const SCAN_ACTIONS: ScanAction[] = [
   { label: 'Smaller', command: 'region.resize', args: { delta: -1 } },
   { label: 'List what is inside', command: 'region.open' },
   { label: 'Next result', command: 'focus.next', needsResults: true },
+  // Switch users have no key for the command menu, so it is the last action.
+  { label: 'Command menu', command: 'menu.open' },
 ];
 
 const key = (input: string, command: CommandId, keyLabel: string, does: string, args = {}) =>
@@ -119,6 +122,7 @@ const BINDINGS: Binding[] = [
     { command: 'region.scan', does: 'Next action: move, resize, list or next result' },
     { command: 'region.act', does: 'Do the action you just heard' },
   ),
+  ...menuBindings(),
 ];
 
 export interface FocusRegionOptions {
@@ -239,6 +243,8 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
     'region.act': () => {
       const action = actions()[scanIndex];
       if (!action) return { kind: 'blocked', command: 'region.act', reason: 'no-candidate' };
+      // After the menu the scan starts from the first action again.
+      if (action.command === 'menu.open') scanIndex = -1;
       return ctx!.registry.call(action.command, action.args ?? {});
     },
   };
@@ -293,6 +299,7 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
     embedded: {
       hint: 'Map with a movable search region. Press Enter to use the map. Escape leaves it.',
     },
+    menuAccess: 'the last action',
 
     announce(result, c) {
       const { verbosity } = c.settings.get();

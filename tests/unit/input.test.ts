@@ -8,7 +8,13 @@ import {
   type PressEvent,
   type TimingSettings,
 } from '../../src/input/timing';
-import { DEFAULT_SETTINGS } from '../../src/session/settings';
+import type { CommandArgs, CommandId } from '../../src/commands/types';
+import { nextOption } from '../../src/menu/menu';
+import {
+  DEFAULT_SETTINGS,
+  SUGGESTED_LONG_HOLD_MS,
+  type Settings,
+} from '../../src/session/settings';
 import { inputToken } from '../../src/input/profiles';
 import { createArrowPickerMode } from '../../src/modes/arrow-picker';
 import { createFocusRegionMode } from '../../src/modes/focus-region';
@@ -124,9 +130,13 @@ describe('one switch (switch1 profile)', () => {
     expect(lastResult()).toMatchObject({ kind: 'moved', command: 'focus.next' });
     vi.advanceTimersByTime(3000);
     expect(h.ctx.session.focusId).toBe(seq.order[seq.order.indexOf(first) + 4]);
+    // On a place, the switch opens the command menu, which has the way back to the cells.
+    h.press('Enter');
+    expect(lastResult()).toMatchObject({ kind: 'menu', action: 'opened' });
+    expect(h.ctx.menu.facts().items[0]).toMatchObject({ id: 'cells', label: 'Back to the cells' });
     h.press('Enter');
     expect(lastResult()).toMatchObject({ kind: 'cellExited' });
-    expect(h.ctx.registry.inputCount()).toBe(2);
+    expect(h.ctx.registry.inputCount()).toBe(3);
     // Other keys do nothing.
     const before = log().length;
     expect(h.press('ArrowRight').defaultPrevented).toBe(false);
@@ -491,5 +501,443 @@ describe('press timing in a mode', () => {
     h.press(' ');
     h.manager.exit();
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('command menu', () => {
+  const menu = () => h.ctx.menu.facts();
+  const ids = () => menu().items.map((i) => i.id);
+  const run = (command: CommandId, args: CommandArgs = {}) => h.ctx.registry.run(command, args);
+  const atBelmont = async (settings: Partial<Settings> = {}): Promise<void> => {
+    h = await makeHarness(settings);
+    h.manager.enter(createArrowPickerMode());
+    const id = [...h.ctx.session.layer.features.values()].find(
+      (f) => f.label === 'Belmont Library',
+    )!.id;
+    run('focus.jumpTo', { id });
+  };
+
+  it('holds the commands in a fixed order, shown even while it is closed', async () => {
+    await atBelmont();
+    expect(menu()).toMatchObject({ open: false, page: 'main', title: 'Command menu', index: -1 });
+    expect(ids()).toEqual([
+      'describe',
+      'where',
+      'around',
+      'inside',
+      'layer',
+      'settings',
+      'help',
+      'close',
+      'leave',
+    ]);
+    expect(menu().items.map((i) => i.label)).toEqual([
+      'Describe',
+      'Where am I',
+      'What is around',
+      'Inside which zones',
+      'Change layer',
+      'Settings',
+      'Help',
+      'Close the menu',
+      'Leave the stage',
+    ]);
+  });
+
+  it('keyboard: M opens, arrows move, Enter runs the command and closes the menu', async () => {
+    await atBelmont();
+    h.press('m');
+    expect(lastResult()).toMatchObject({ kind: 'menu', action: 'opened' });
+    expect(h.lastSaid()).toBe('Command menu. Describe. 1 of 9.');
+    // While the menu is open the mode's own keys are the menu's.
+    h.press('ArrowRight');
+    expect(lastEntry().command).toBe('menu.next');
+    expect(h.lastSaid()).toBe('Where am I. 2 of 9.');
+    h.press('ArrowUp');
+    h.press('ArrowUp');
+    expect(h.lastSaid()).toBe('Leave the stage. 9 of 9.');
+    h.press('ArrowDown');
+    h.press('ArrowDown');
+    h.press('Enter');
+    // One input, one log entry: the entry carries the result of the command that ran.
+    expect(lastEntry()).toMatchObject({
+      command: 'menu.select',
+      result: { kind: 'where', command: 'info.whereAmI', feature: { label: 'Belmont Library' } },
+    });
+    expect(h.ctx.menu.isOpen).toBe(false);
+    expect(h.lastSaid()).toMatch(/^Belmont Library\. Inside /);
+    // Back in the mode: the arrow keys scroll arrows again.
+    h.press('ArrowRight');
+    expect(lastEntry().command).toBe('arrow.next');
+    expect(h.ctx.registry.inputCount()).toBe(8);
+  });
+
+  it('M or Backspace closes it; Escape still leaves the map', async () => {
+    await atBelmont();
+    expect(run('menu.close')).toMatchObject({ kind: 'blocked', reason: 'menu-closed' });
+    expect(run('menu.next')).toMatchObject({ kind: 'blocked', reason: 'menu-closed' });
+    h.press('m');
+    h.press('m');
+    expect(lastResult()).toMatchObject({ kind: 'menu', action: 'closed' });
+    expect(h.lastSaid()).toBe('Menu closed.');
+    h.press('m');
+    h.press('Backspace');
+    expect(h.ctx.menu.isOpen).toBe(false);
+    h.press('m');
+    run('menu.select', { itemId: 'close' });
+    expect(h.ctx.menu.isOpen).toBe(false);
+    h.press('m');
+    h.press('Escape');
+    expect(h.manager.current).toBeNull();
+    expect(h.ctx.menu.isOpen).toBe(false);
+  });
+
+  it('describe gives the full description; help reads the menu keys while it is open', async () => {
+    await atBelmont();
+    h.press('m');
+    h.press('Enter');
+    expect(lastResult()).toMatchObject({ kind: 'described', level: 'full' });
+    expect(h.lastSaid()).toMatch(/^Belmont Library, in Belmont, District \d\. .* Website /);
+    h.press('m');
+    h.press('h');
+    // H is not a menu key, so nothing happened; the Help item is.
+    expect(lastEntry().command).toBe('menu.open');
+    run('mode.help');
+    expect(h.lastSaid()).toContain('Enter or Space: Choose the item.');
+    expect(h.lastSaid()).not.toContain('Next arrow');
+  });
+
+  it('around: nearby features of any layer, from the build step', async () => {
+    await atBelmont();
+    h.press('m');
+    run('menu.select', { itemId: 'around' });
+    expect(lastResult()).toMatchObject({ kind: 'menu', action: 'page' });
+    expect(h.lastSaid()).toBe('What is around. Back. 1 of 7.');
+    // The layer the focus moves through comes first.
+    expect(menu().items.map((i) => i.label)).toEqual([
+      'Back',
+      'Nearby libraries',
+      'Nearby Caltrain stations',
+      'Nearby zip code points',
+      'Nearby zip code areas',
+      'Nearby cities and communities',
+      'Nearby supervisor districts',
+    ]);
+    h.press('ArrowDown');
+    h.press('Enter');
+    const result = lastResult();
+    expect(result).toMatchObject({ kind: 'around', layerId: 'libraries' });
+    const focus = h.ctx.session.focusId!;
+    const stored = h.ctx.session.layer.around.features[String(focus)]!.libraries!;
+    expect(result.kind === 'around' && result.items.map((i) => i.distanceM)).toEqual(
+      stored.map((l) => l.distanceM),
+    );
+    expect(stored.map((l) => l.distanceM)).toEqual(
+      [...stored.map((l) => l.distanceM)].sort((a, b) => a - b),
+    );
+    expect(stored).toHaveLength(3);
+    expect(stored.some((l) => l.id === focus)).toBe(false);
+    expect(h.lastSaid()).toBe(
+      'Libraries around Belmont Library: San Carlos Library, 1.7 miles east; ' +
+        'Hillsdale Branch, 1.8 miles north; Redwood Shores Branch, 2.4 miles northeast.',
+    );
+    expect(h.ctx.menu.isOpen).toBe(false);
+    // Another layer, by the command itself.
+    expect(run('info.around', { layerId: 'caltrain-stations' })).toMatchObject({
+      kind: 'around',
+      layerName: 'Caltrain Railway Stations',
+    });
+    expect(h.lastSaid()).toMatch(
+      /^Caltrain stations around Belmont Library: Caltrain station \d+, [\d.]+ miles? \w+; /,
+    );
+    expect(run('info.around', { layerId: 'nope' })).toMatchObject({ reason: 'unknown-layer' });
+  });
+
+  it('contained by: the zones of every zone layer', async () => {
+    await atBelmont();
+    h.press('m');
+    run('menu.select', { itemId: 'inside' });
+    expect(lastResult()).toMatchObject({ kind: 'containedBy' });
+    expect(h.lastSaid()).toBe(
+      'Belmont Library is inside: zip code area Zip 94002, Belmont; ' +
+        'city or community Belmont; supervisor district District 3.',
+    );
+    expect(run('info.containedBy', { layerId: 'cities' })).toMatchObject({
+      zones: [{ layerId: 'cities', names: ['Belmont'] }],
+    });
+    // With nothing selected, both say so.
+    h.dispose();
+    h = await makeHarness();
+    h.manager.enter(createReadingOrderMode());
+    expect(run('info.containedBy')).toMatchObject({ kind: 'blocked', reason: 'no-focus' });
+    expect(run('info.around')).toMatchObject({ kind: 'blocked', reason: 'no-focus' });
+  });
+
+  it('change layer: a page of layers; choosing one changes the layer in the mode', async () => {
+    await atBelmont();
+    h.press('m');
+    expect(menu().items.find((i) => i.id === 'layer')).toMatchObject({ value: 'Libraries' });
+    run('menu.select', { itemId: 'layer' });
+    expect(menu()).toMatchObject({ page: 'layers', title: 'Change layer' });
+    expect(menu().items.find((i) => i.id === 'layer:libraries')).toMatchObject({
+      value: 'Current',
+    });
+    // Back returns to the main page, on the item it was opened from.
+    run('menu.select', { itemId: 'back' });
+    expect(menu()).toMatchObject({ page: 'main', index: ids().indexOf('layer') });
+    h.press('Enter');
+    run('menu.select', { itemId: 'layer:cities' });
+    expect(lastResult()).toMatchObject({ kind: 'layerChanged', layerId: 'cities' });
+    expect(h.ctx.session.layerId).toBe('cities');
+    expect(h.lastSaid()).toMatch(/^City Boundaries SMC\. 55 cities and communities\. /);
+    expect(h.ctx.menu.isOpen).toBe(false);
+  });
+
+  it('settings: every row changes its setting when chosen, and says the new value', async () => {
+    await atBelmont();
+    h.press('s');
+    expect(lastEntry().command).toBe('mode.settings');
+    expect(h.lastSaid()).toBe('Settings. Back. 1 of 11.');
+    const before = h.ctx.settings.get();
+    const rows: [string, keyof Settings, string][] = [
+      ['verbosity', 'verbosity', 'Speech: Full.'],
+      ['order', 'order', 'Order: Snake.'],
+      ['motion', 'motion', 'Map motion: Off.'],
+      ['jump', 'jumpShare', 'Zoom out for moves longer than: 75% of the view.'],
+      ['cursor', 'cursor', 'Cursor size: Large.'],
+      ['screen', 'screenOff', 'Screen: Off.'],
+      ['scan-speed', 'scanMs', 'Time on each item: 2 seconds.'],
+    ];
+    for (const [itemId, key, said] of rows) {
+      expect(run('menu.select', { itemId })).toMatchObject({ kind: 'menu', action: 'changed' });
+      expect(h.ctx.settings.get()[key], itemId).not.toEqual(before[key]);
+      expect(h.lastSaid()).toBe(said);
+      // The menu stays open on the same row.
+      expect(menu().items[menu().index]!.id).toBe(itemId);
+    }
+    // Press timing is a page of its own. All of it starts off.
+    run('menu.select', { itemId: 'timing' });
+    expect(menu().title).toBe('Press timing');
+    expect(
+      menu()
+        .items.filter((i) => i.value === 'Off')
+        .map((i) => i.id),
+    ).toEqual(['debounce', 'hold', 'long-hold', 'presses']);
+    const timing: [string, keyof Settings, unknown, string][] = [
+      ['debounce', 'debounceMs', 100, 'Ignore a press that follows within: 0.1 seconds.'],
+      ['hold', 'holdMs', 100, 'A press must last: 0.1 seconds.'],
+      ['long-hold', 'longHoldMs', 600, 'Long hold: 0.6 seconds.'],
+      ['long-hold-do', 'longHoldCommand', 'mode.exit', 'A long hold does: Leave the map.'],
+      ['presses', 'multiCount', 2, 'Several presses: 2 presses.'],
+      ['presses-within', 'multiWindowMs', 1500, 'Presses must come within: 1.5 seconds.'],
+      ['presses-do', 'multiCommand', 'mode.exit', 'Several presses do: Leave the map.'],
+    ];
+    for (const [itemId, key, value, said] of timing) {
+      run('menu.select', { itemId });
+      expect(h.ctx.settings.get()[key], itemId).toBe(value);
+      expect(h.lastSaid()).toBe(said);
+    }
+    run('menu.select', { itemId: 'back' });
+    expect(menu().items.find((i) => i.id === 'timing')).toMatchObject({ value: 'On' });
+    // The input row goes round all three profiles.
+    run('menu.select', { itemId: 'input' });
+    expect(h.ctx.settings.get().profile).toBe('switch2');
+    run('menu.select', { itemId: 'input' });
+    expect(h.ctx.settings.get().profile).toBe('switch1');
+    run('menu.select', { itemId: 'input' });
+    expect(h.ctx.settings.get().profile).toBe('keyboard');
+  });
+
+  it('nextOption steps through a list and takes an off-list value to the next higher one', () => {
+    expect(nextOption([1, 2, 3], 1)).toBe(2);
+    expect(nextOption([1, 2, 3], 3)).toBe(1);
+    expect(nextOption([500, 1000, 1500], 900)).toBe(1000);
+    expect(nextOption([500, 1000, 1500], 4000)).toBe(500);
+    expect(nextOption(['a', 'b'], 'z')).toBe('a');
+  });
+
+  it('pinning: favorites go to the top in the order pinned; nothing else ever moves', async () => {
+    await atBelmont();
+    const fixed = ids();
+    h.press('m');
+    for (let i = 0; i < 3; i++) h.press('ArrowDown');
+    expect(menu().items[menu().index]!.id).toBe('inside');
+    h.press('p');
+    expect(lastResult()).toMatchObject({ kind: 'menu', action: 'pinned', item: { id: 'inside' } });
+    expect(h.lastSaid()).toBe('Pinned: Inside which zones.');
+    expect(h.ctx.settings.get().pinned).toEqual(['inside']);
+    expect(ids()).toEqual(['inside', ...fixed.filter((id) => id !== 'inside')]);
+    expect(menu().pinnedCount).toBe(1);
+    expect(menu().items[0]).toMatchObject({ id: 'inside', pinned: true });
+    // The cursor stayed on the item that was pinned.
+    expect(menu().index).toBe(0);
+    run('menu.pin', { itemId: 'where' });
+    expect(ids().slice(0, 2)).toEqual(['inside', 'where']);
+    // A digit chooses the pinned command with that number.
+    h.press('2');
+    expect(lastEntry()).toMatchObject({ command: 'menu.select', result: { kind: 'where' } });
+    // Using commands, opening and closing: the order never changes by itself.
+    const order = ids();
+    for (let i = 0; i < 5; i++) {
+      h.press('m');
+      h.press('ArrowDown');
+      h.press('Enter');
+      if (h.ctx.menu.isOpen) h.press('m');
+    }
+    expect(ids()).toEqual(order);
+    // Items that are not commands cannot be pinned; a number with no pin does nothing.
+    h.press('m');
+    expect(run('menu.pin', { itemId: 'close' })).toMatchObject({ reason: 'cannot-pin' });
+    expect(run('menu.select', { itemId: '#7' })).toMatchObject({ reason: 'bad-arguments' });
+    // The pins page lists every command, for input profiles with no P key.
+    run('menu.select', { itemId: 'settings' });
+    run('menu.select', { itemId: 'pins' });
+    expect(
+      menu()
+        .items.filter((i) => i.value === 'Pinned')
+        .map((i) => i.id),
+    ).toEqual(['pin:where', 'pin:inside']);
+    run('menu.select', { itemId: 'pin:inside' });
+    expect(h.lastSaid()).toBe('Not pinned any more: Inside which zones.');
+    run('menu.select', { itemId: 'pin:leave' });
+    expect(h.ctx.settings.get().pinned).toEqual(['where', 'leave']);
+    run('menu.close');
+    expect(ids()).toEqual([
+      'where',
+      'leave',
+      ...fixed.filter((id) => !['where', 'leave'].includes(id)),
+    ]);
+  });
+
+  it('a pointer can choose a row while the menu is closed', async () => {
+    await atBelmont();
+    const result = h.ctx.registry.run(
+      'menu.select',
+      { itemId: 'describe' },
+      { profile: 'keyboard', input: 'pointer' },
+    );
+    expect(result).toMatchObject({ kind: 'described' });
+    expect(h.ctx.menu.isOpen).toBe(false);
+    // A row that leads to a page opens the menu there.
+    run('menu.select', { itemId: 'settings' });
+    expect(menu()).toMatchObject({ open: true, page: 'settings' });
+    expect(run('menu.select')).toMatchObject({ kind: 'menu' });
+  });
+
+  it('two switches reach the menu in every mode', async () => {
+    // Reading order: on a place, switch 2 opens the menu, which has the way back.
+    h = await makeHarness({ profile: 'switch2' });
+    h.manager.enter(createReadingOrderMode());
+    h.press('Enter');
+    h.press('Enter');
+    expect(lastResult()).toMatchObject({ kind: 'menu', action: 'opened' });
+    expect(h.lastSaid()).toBe('Command menu. Back to the cells. 1 of 10.');
+    h.press(' ');
+    expect(h.lastSaid()).toBe('Describe. 2 of 10.');
+    h.press('Enter');
+    expect(lastResult()).toMatchObject({ kind: 'described' });
+    h.press('Enter');
+    h.press('Enter');
+    expect(lastResult()).toMatchObject({ kind: 'cellExited' });
+    // At the cells the menu has no "back to the cells".
+    expect(ids()).not.toContain('cells');
+    h.dispose();
+
+    // Arrow picker: one more stop after the last arrow.
+    h = await makeHarness({ profile: 'switch2' });
+    h.manager.enter(createArrowPickerMode());
+    const arrows = h.ctx.session.layer.neighbors.features[String(h.ctx.session.focusId)]!.adjacent;
+    for (let i = 0; i < arrows.length; i++) h.press(' ');
+    expect(lastResult()).toMatchObject({ kind: 'candidate', index: arrows.length });
+    h.press(' ');
+    expect(lastResult()).toMatchObject({ kind: 'scanItem', label: 'Command menu' });
+    expect(h.lastSaid()).toBe('Command menu. Select to open it.');
+    h.press('Enter');
+    expect(lastEntry()).toMatchObject({
+      command: 'arrow.go',
+      result: { kind: 'menu', action: 'opened' },
+    });
+    // Leave is the last item: one step back from the first.
+    run('menu.prev');
+    h.press('Enter');
+    expect(h.manager.current).toBeNull();
+    h.dispose();
+
+    // Keyboard users press M, so their arrows have no extra stop.
+    h = await makeHarness({ profile: 'keyboard' });
+    h.manager.enter(createArrowPickerMode());
+    for (let i = 0; i <= arrows.length; i++) h.press('ArrowRight');
+    expect(lastResult()).toMatchObject({ kind: 'candidate', index: 1 });
+  });
+
+  it('one switch: the scan steps through the menu, the switch chooses, and there is a way out', async () => {
+    h = await makeHarness({ profile: 'switch1', scanMs: 1000 });
+    vi.useFakeTimers();
+    const mode = createReadingOrderMode();
+    h.manager.enter(mode);
+    h.press(' ');
+    h.press(' ');
+    expect(h.ctx.menu.isOpen).toBe(true);
+    // The scan now moves the menu cursor, not the map.
+    const focus = h.ctx.session.focusId;
+    vi.advanceTimersByTime(3000);
+    expect(lastEntry()).toMatchObject({ command: 'menu.next', source: { auto: true } });
+    expect(menu().index).toBe(3);
+    expect(h.ctx.session.focusId).toBe(focus);
+    // Settings work with one switch: pause the scan from the settings page.
+    run('menu.select', { itemId: 'settings' });
+    expect(menu().items[1]).toMatchObject({ id: 'scan-run', value: 'Running' });
+    vi.advanceTimersByTime(1000);
+    h.press(' ');
+    expect(lastResult()).toMatchObject({
+      kind: 'menu',
+      action: 'changed',
+      item: { value: 'Paused' },
+    });
+    vi.advanceTimersByTime(10_000);
+    expect(menu().index).toBe(1);
+    h.press(' ');
+    expect(lastResult()).toMatchObject({ kind: 'scan', action: 'resumed' });
+    // Scan round to "Back", then to "Leave the stage" on the main page.
+    const scanTo = (id: string): void => {
+      for (let i = 0; i < 40 && menu().items[menu().index]?.id !== id; i++) {
+        vi.advanceTimersByTime(1000);
+      }
+      expect(menu().items[menu().index]?.id).toBe(id);
+    };
+    scanTo('back');
+    h.press(' ');
+    expect(menu().page).toBe('main');
+    scanTo('leave');
+    h.press(' ');
+    expect(h.manager.current).toBeNull();
+    expect(h.left).toEqual([mode]);
+    // Presses: into the cell, open the menu, pause, resume, back, leave. The settings row
+    // was chosen by the test directly.
+    expect(h.ctx.registry.inputCount()).toBe(6);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('the suggested long hold opens the menu from anywhere, in any profile', async () => {
+    for (const profile of ['keyboard', 'switch2', 'switch1'] as const) {
+      h = await makeHarness({ profile, longHoldMs: SUGGESTED_LONG_HOLD_MS, scanMs: 6000 });
+      vi.useFakeTimers();
+      h.manager.enter(
+        createFocusRegionMode({ query: async () => ({ features: [], exceededLimit: false }) }),
+      );
+      expect(DEFAULT_SETTINGS.longHoldCommand).toBe('menu.open');
+      h.press('Enter');
+      vi.advanceTimersByTime(SUGGESTED_LONG_HOLD_MS);
+      h.release('Enter');
+      expect(lastEntry()).toMatchObject({
+        command: 'menu.open',
+        source: { profile, pattern: 'long-hold', presses: 1 },
+        result: { kind: 'menu', action: 'opened' },
+      });
+      expect(h.ctx.registry.inputCount()).toBe(1);
+      h.dispose();
+      vi.useRealTimers();
+    }
+    h = await makeHarness();
   });
 });

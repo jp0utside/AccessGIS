@@ -2,13 +2,14 @@
 // beside it (docs/DESIGN.md section 4). Run with: npm run decorate
 //
 // Writes per layer: index.json, neighbors.json, order.json, containment.json, context.json,
-// salience.json. These files are build output: never edit them by hand.
+// salience.json, around.json. These files are build output: never edit them by hand.
 
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LAYERS, SCENARIOS, layerDef } from '../src/data/catalog';
 import type {
+  AroundFile,
   ContainmentFile,
   ContextFile,
   IndexEntry,
@@ -19,11 +20,13 @@ import type {
   SalienceFile,
 } from '../src/data/types';
 import {
+  AROUND_COUNT,
   buildContext,
   buildIndex,
   buildOrder,
   buildSalience,
   containmentIn,
+  nearestIn,
   pointAdjacency,
   pointNeighbors,
   polygonAdjacency,
@@ -140,6 +143,15 @@ async function main(): Promise<void> {
         ...buildSalience(def, l.index, l.features, order.center),
       };
 
+      // What is around each feature, in every layer of the scenario (for info.around).
+      const around: AroundFile = { ...base, count: AROUND_COUNT, features: {} };
+      for (const f of l.index) around.features[String(f.id)] = {};
+      for (const other of layers) {
+        const nearest = nearestIn(l.index, other.index, other.id === l.id);
+        for (const [fid, list] of Object.entries(nearest)) around.features[fid]![other.id] = list;
+      }
+
+      await writeJSON(l.id, 'around.json', around);
       await writeJSON(l.id, 'index.json', index);
       await writeJSON(l.id, 'neighbors.json', neighbors);
       await writeJSON(l.id, 'order.json', order);

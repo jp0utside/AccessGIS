@@ -837,6 +837,35 @@ export function buildContext(
   return out;
 }
 
+/** How many nearby features around.json keeps per layer. */
+export const AROUND_COUNT = 3;
+
+/**
+ * For each feature, the nearest features of one layer (its own or another), nearest first.
+ * Distances and bearings are between feature points; for polygons that is the inside point.
+ */
+export function nearestIn(
+  index: IndexEntry[],
+  others: IndexEntry[],
+  sameLayer: boolean,
+  count = AROUND_COUNT,
+): Record<string, NeighborLink[]> {
+  const out: Record<string, NeighborLink[]> = {};
+  for (const f of index) {
+    out[String(f.id)] = others
+      .filter((o) => !(sameLayer && o.id === f.id))
+      .map((o) => ({ o, d: distanceM(f.point, o.point) }))
+      .sort((a, b) => a.d - b.d || a.o.id - b.o.id)
+      .slice(0, count)
+      .map(({ o, d }) => ({
+        id: o.id,
+        distanceM: roundM(d),
+        bearingDeg: roundDeg(d < 1 ? 0 : bearingDeg(f.point, o.point)),
+      }));
+  }
+  return out;
+}
+
 export function buildSalience(
   def: LayerDef,
   index: IndexEntry[],

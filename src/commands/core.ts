@@ -31,10 +31,17 @@ export function describeFacts(
 export const NOT_YET_AVAILABLE: CommandId[] = [
   'focus.parent',
   'focus.child',
-  'info.around',
-  'info.containedBy',
   'filter.set',
   'filter.clear',
+];
+
+/**
+ * Core commands whose handlers belong to a running mode, not to the session: they need its
+ * scan timer or its command menu. src/modes/base.ts registers them.
+ */
+export const REGISTERED_BY_MODE: CommandId[] = [
+  'scan.toggle',
+  'scan.speed',
   'mode.settings',
   'menu.open',
   'menu.close',
@@ -43,9 +50,6 @@ export const NOT_YET_AVAILABLE: CommandId[] = [
   'menu.select',
   'menu.pin',
 ];
-
-/** Core commands whose handlers belong to a running mode, not to the session. */
-export const REGISTERED_BY_MODE: CommandId[] = ['scan.toggle', 'scan.speed'];
 
 export function registerCoreCommands(registry: CommandRegistry, session: Session): () => void {
   const step = (command: 'focus.next' | 'focus.prev'): CommandResult => {
@@ -195,6 +199,49 @@ export function registerCoreCommands(registry: CommandRegistry, session: Session
         top: layer.salience.order.slice(0, 3).map((id) => layer.features.get(id)?.label ?? ''),
         basis: layer.salience.basis,
       };
+    },
+
+    'info.around': ({ layerId = session.layerId }) => {
+      const command = 'info.around';
+      const feature = session.focusFacts();
+      if (!feature) return { kind: 'blocked', command, reason: 'no-focus' };
+      if (!session.scenario.layers.has(layerId))
+        return { kind: 'blocked', command, reason: 'unknown-layer' };
+      // The nearest features were found in the build step (around.json).
+      const nearest = session.layer.around.features[String(feature.id)]?.[layerId] ?? [];
+      const def = layerDef(layerId);
+      return {
+        kind: 'around',
+        command,
+        feature,
+        layerId,
+        layerName: def.name,
+        noun: def.noun,
+        items: nearest.map((link) => ({
+          label: session.layerOf(layerId).features.get(link.id)?.label ?? '',
+          distanceM: link.distanceM,
+          bearingDeg: link.bearingDeg,
+        })),
+      };
+    },
+
+    'info.containedBy': ({ layerId }) => {
+      const command = 'info.containedBy';
+      const feature = session.focusFacts();
+      if (!feature) return { kind: 'blocked', command, reason: 'no-focus' };
+      if (layerId && !session.scenario.layers.has(layerId))
+        return { kind: 'blocked', command, reason: 'unknown-layer' };
+      const hits = session.layer.containment.features[String(feature.id)] ?? {};
+      const zones = Object.entries(hits)
+        .filter(([zoneLayer, hit]) => hit.ids.length > 0 && (!layerId || zoneLayer === layerId))
+        .map(([zoneLayer, hit]) => ({
+          layerId: zoneLayer,
+          noun: layerDef(zoneLayer).noun.one,
+          names: hit.ids
+            .map((id) => session.layerOf(zoneLayer).features.get(id)?.label ?? '')
+            .filter(Boolean),
+        }));
+      return { kind: 'containedBy', command, feature, zones };
     },
 
     'view.zoom': ({ dir }) =>

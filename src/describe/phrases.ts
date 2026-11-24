@@ -375,3 +375,84 @@ export function scanText(result: Scan): string {
       return secondsText(result.scanMs) + ' on each item.';
   }
 }
+
+type Around = Extract<CommandResult, { kind: 'around' }>;
+
+/** "Libraries around Belmont Library: San Carlos Library, 1.7 miles southeast; ..." */
+export function aroundText(result: Around): string {
+  if (result.items.length === 0) {
+    return 'No ' + result.noun.many + ' around ' + result.feature.label + '.';
+  }
+  return (
+    capitalize(result.noun.many) +
+    ' around ' +
+    result.feature.label +
+    ': ' +
+    result.items
+      .map(
+        (item) =>
+          item.label +
+          ', ' +
+          distanceText(item.distanceM) +
+          ' ' +
+          directionWord(bearingDirection(item.bearingDeg)),
+      )
+      .join('; ') +
+    '.'
+  );
+}
+
+type ContainedBy = Extract<CommandResult, { kind: 'containedBy' }>;
+
+/** How many zone names of one layer are said before "and N more". */
+const ZONES_SPOKEN = 3;
+
+/** "Belmont Library is inside: city or community Belmont; supervisor district District 3." */
+export function containedByText(result: ContainedBy): string {
+  if (result.zones.length === 0) {
+    return result.feature.label + ' is not inside any zone in this scenario.';
+  }
+  return (
+    result.feature.label +
+    ' is inside: ' +
+    result.zones
+      .map((zone) => {
+        const spoken = zone.names.slice(0, ZONES_SPOKEN);
+        const more = zone.names.length - spoken.length;
+        return zone.noun + ' ' + joinList(more > 0 ? [...spoken, more + ' more'] : spoken);
+      })
+      .join('; ') +
+    '.'
+  );
+}
+
+type MenuResult = Extract<CommandResult, { kind: 'menu' }>;
+
+function menuItemText(result: MenuResult, verbosity: Verbosity): string {
+  const item = result.item ?? result.menu.items[result.menu.index];
+  if (!item) return '';
+  const text = item.label + (item.value ? ': ' + item.value : '') + '.';
+  if (verbosity === 'brief') return text;
+  return text + ' ' + (result.menu.index + 1) + ' of ' + result.menu.items.length + '.';
+}
+
+/** What is said for a command menu result. The menu passes in everything that is said. */
+export function menuText(result: MenuResult, verbosity: Verbosity): string {
+  switch (result.action) {
+    case 'opened':
+    case 'page':
+      return result.menu.title + '. ' + menuItemText(result, verbosity);
+    case 'item':
+      return menuItemText(result, verbosity);
+    case 'changed':
+      return result.item ? result.item.label + ': ' + (result.item.value ?? '') + '.' : '';
+    case 'pinned':
+      return 'Pinned: ' + (result.item?.label ?? '') + '.';
+    case 'unpinned':
+      return 'Not pinned any more: ' + (result.item?.label ?? '') + '.';
+    case 'closed':
+      return 'Menu closed.';
+    case 'note':
+      return result.note ?? '';
+  }
+}

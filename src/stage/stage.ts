@@ -18,7 +18,7 @@ import {
   type Verbosity,
 } from '../session/settings';
 import { createLab } from './lab';
-import { detailsPanel, menuCard, saidCard, settingsSummary, type MenuItemView } from './widgets';
+import { detailsPanel, menuCard, menuHint, menuViewOf, saidCard, settingsSummary } from './widgets';
 
 export async function renderStage(
   root: HTMLElement,
@@ -163,23 +163,19 @@ export async function renderStage(
     caption.textContent = a.text;
   });
 
-  // Until the full command menu arrives, the card offers the commands every mode already has.
-  const items: (MenuItemView & { run(): void })[] = [
-    { id: 'describe', label: 'Describe', run: () => ctx.registry.run('info.describe') },
-    { id: 'where', label: 'Where am I', run: () => ctx.registry.run('info.whereAmI') },
-    { id: 'layer', label: 'Change layer', run: () => ctx.registry.run('layer.next') },
-    { id: 'help', label: 'Help', run: () => ctx.registry.run('mode.help') },
-    { id: 'leave', label: 'Leave the stage', run: leave },
-  ];
-  runMenuItem = (id) => items.find((item) => item.id === id)?.run();
-  menu.render({
-    title: 'Command menu',
-    hint: '',
-    open: true,
-    pinned: [],
-    items,
-    scannedId: null,
-  });
+  // The command menu card is drawn from the menu's facts. A click on a row is the same
+  // command a key or a switch would run.
+  const drawMenu = (): void => {
+    menu.render(menuViewOf(ctx.menu.facts(), menuHint(ctx.settings.get(), manager.current)));
+  };
+  runMenuItem = (itemId) => {
+    ctx.registry.run(
+      'menu.select',
+      { itemId },
+      { profile: ctx.settings.get().profile, input: 'pointer' },
+    );
+  };
+  ctx.menu.onChange(drawMenu);
 
   const apply = (settings: Settings): void => {
     summary.render([
@@ -193,6 +189,7 @@ export async function renderStage(
     scanGroup.hidden = settings.profile !== 'switch1';
     scanSpeed.value = String(settings.scanMs / 1000);
     scanValue.textContent = secondsText(settings.scanMs);
+    drawMenu();
     stage.classList.toggle('screen-off', settings.screenOff);
     document.documentElement.dataset.cursor = settings.cursor;
     const next = settingsToQuery(settings, new URLSearchParams(location.search));
@@ -233,6 +230,7 @@ export async function renderStage(
   });
 
   manager.enter(mode);
+  drawMenu();
   host.focus();
   stage.dataset.ready = 'true';
 }

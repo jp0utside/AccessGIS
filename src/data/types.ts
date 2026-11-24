@@ -172,6 +172,16 @@ export interface ContextFile {
   features: Record<string, ContextEntry>;
 }
 
+/** around.json: for each feature, the nearest features of every layer in the scenario. */
+export interface AroundFile {
+  layer: string;
+  snapshotDate: string;
+  /** How many features are kept per layer. */
+  count: number;
+  /** Feature id, then layer id, then the nearest features, nearest first. */
+  features: Record<string, Record<string, NeighborLink[]>>;
+}
+
 export interface SalienceFile {
   layer: string;
   snapshotDate: string;
@@ -190,6 +200,7 @@ export interface LayerData {
   containment: ContainmentFile;
   context: ContextFile;
   salience: SalienceFile;
+  around: AroundFile;
 }
 
 export interface ScenarioData {
