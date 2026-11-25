@@ -9,7 +9,7 @@ import { BENCHMARK_TASKS } from '../../src/benchmark/tasks';
 import { SCENARIOS } from '../../src/data/catalog';
 import { loadTestScenario } from '../unit/helpers';
 import { renderBenchmark, type Row } from './report';
-import { PROFILE_IDS, VARIANTS, measure, type Measure } from './solve';
+import { PROFILE_IDS, VARIANTS, costOf, measure, measureWithZones } from './solve';
 
 const FILE = path.resolve(process.cwd(), 'docs/benchmark.md');
 const WRITE = process.env.BENCHMARK_WRITE === '1';
@@ -42,23 +42,50 @@ describe('benchmark', () => {
       for (const task of BENCHMARK_TASKS) {
         for (const variant of VARIANTS) {
           for (const order of variant.orders ?? [null]) {
-            const measures = {} as Record<(typeof PROFILE_IDS)[number], Measure>;
+            const measures = {} as Row['measures'];
+            const zones = {} as NonNullable<Row['zones']>;
+            let zoned = false;
             for (const profile of PROFILE_IDS) {
-              measures[profile] = await measure(task, variant, profile, order);
+              const plain = await measure(task, variant, profile, order);
+              measures[profile] = plain;
+              // The same task again, with zone moves allowed where the mode has them.
+              const withZones =
+                plain && !task.uses
+                  ? await measureWithZones(task, variant, profile, order, plain)
+                  : null;
+              zones[profile] = withZones;
+              zoned ||= withZones !== null;
             }
-            rows.push({ task, variant, order, measures });
+            rows.push({ task, variant, order, measures, zones: zoned ? zones : null });
           }
         }
       }
-      // Sanity: one switch never needs more presses than two, and only it has scan steps.
       for (const row of rows) {
         const where = row.task.id + ' ' + row.variant.id;
-        expect(row.measures.keyboard.inputs, where).toBeGreaterThan(0);
-        expect(row.measures.keyboard.inputs, where).toBeLessThanOrEqual(
-          row.measures.switch2.inputs,
-        );
-        expect(row.measures.switch1.seconds, where).not.toBeNull();
+        const { keyboard, switch2, switch1 } = row.measures;
+        if (row.task.uses === 'find') {
+          // Find takes typing: a keyboard has it, switches do not, and the focus region has
+          // no place in focus to jump to.
+          expect(keyboard === null, where).toBe(row.variant.mode === 'focus-region');
+          expect(switch2, where).toBeNull();
+          expect(switch1, where).toBeNull();
+          continue;
+        }
+        // Sanity: one switch never needs more presses than two, and only it has scan steps.
+        expect(keyboard!.inputs, where).toBeGreaterThan(0);
+        expect(keyboard!.inputs, where).toBeLessThanOrEqual(switch2!.inputs);
+        expect(switch1!.seconds, where).not.toBeNull();
+        for (const profile of PROFILE_IDS) {
+          const zone = row.zones?.[profile];
+          // Allowing zone moves never makes the best path longer.
+          if (zone) expect(costOf(zone), where).toBeLessThanOrEqual(costOf(row.measures[profile]!));
+        }
       }
+      // The modes that move up and down the zones are measured both ways.
+      expect(rows.filter((row) => row.zones).map((row) => row.variant.mode)).toEqual(
+        expect.arrayContaining(['reading-order', 'arrow-picker']),
+      );
+      expect(rows.some((row) => row.zones && row.variant.mode === 'list')).toBe(false);
       const text = renderBenchmark(rows);
       if (WRITE) {
         writeFileSync(FILE, text);
@@ -70,6 +97,6 @@ describe('benchmark', () => {
         'docs/benchmark.md is out of date: run "npm run benchmark"',
       ).toBe(text);
     },
-    120_000,
+    600_000,
   );
 });

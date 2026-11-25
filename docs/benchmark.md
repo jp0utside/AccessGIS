@@ -26,6 +26,13 @@ command log.
 - The focus region asks the county service in the app. Here its query is answered from
   the snapshot, so the result is the same every time.
 - The order setting only changes the modes that follow the layer order.
+- The results below use the mode's plain moves only. Paths that may also go up to a zone
+  and into a zone are in "With zone moves".
+- A task marked "with a filter" is done by setting a filter from the command menu first,
+  and every press of that is counted. Each filter the menu offers that the target passes
+  is tried, and the cheapest path is kept. A task marked "with find by name" is done with
+  the Slash key, the fewest letters that list the target, and Enter. Find takes typing, so
+  it is measured for the keyboard only, and "n/a" stands where there is no such path.
 
 ## Tasks
 
@@ -38,6 +45,8 @@ command log.
 | `crowded` | A target inside a crowded area | Libraries | Millbrae Library | Community Learning Center | Find the Community Learning Center in South San Francisco, starting from Millbrae Library. |
 | `unnamed` | A target with no name (P0) | Caltrain Railway Stations | Caltrain station 16 | Caltrain station 9 | Find Caltrain station 9, in Burlingame, starting from Caltrain station 16, in Redwood City. The stations have no names in the county data. |
 | `large-layer` | A target in a large layer | Wells | Well 1251 | Well 453 | Find Well 453, in Woodside, starting from Well 1251, in Half Moon Bay. The layer has 5,673 wells, which have numbers but no names. |
+| `large-layer-filter` | A target in a large layer, with a filter | Wells | Well 1251 | Well 453 | Find Well 453, in Woodside, starting from Well 1251, in Half Moon Bay. Narrow the layer with a filter first: the command menu has Filter. |
+| `large-layer-find` | A target in a large layer, with find by name | Wells | Well 1251 | Well 453 | Find Well 453, starting from Well 1251, in Half Moon Bay, with "Find by name": press Slash on the map and type its number. |
 
 ## Results
 
@@ -106,6 +115,24 @@ command log.
 | `large-layer` | List | Hilbert curve | 74 | 213 | 103 | 111 | 166.5 s |
 | `large-layer` | Arrow picker, two steps over 8 arrows | Any | 362 | 421 | 154 | 267 | 402 s |
 | `large-layer` | Arrow picker, one step | Any | 362 | 418 | 152 | 266 | 400.5 s |
+| `large-layer-filter` | Focus region | Any | 32 | 56 | 28 | 28 | 43.5 s |
+| `large-layer-filter` | Reading order | Reading order | 37 | 48 | 6 | 43 | 64.5 s |
+| `large-layer-filter` | Reading order | Snake | 32 | 39 | 9 | 31 | 46.5 s |
+| `large-layer-filter` | Reading order | Hilbert curve | 39 | 66 | 9 | 58 | 87 s |
+| `large-layer-filter` | List | Reading order | 38 | 49 | 6 | 44 | 66 s |
+| `large-layer-filter` | List | Snake | 28 | 37 | 10 | 28 | 42 s |
+| `large-layer-filter` | List | Hilbert curve | 32 | 45 | 12 | 34 | 51 s |
+| `large-layer-filter` | Arrow picker, two steps over 8 arrows | Any | 33 | 52 | 12 | 40 | 61.5 s |
+| `large-layer-filter` | Arrow picker, one step | Any | 33 | 52 | 12 | 40 | 61.5 s |
+| `large-layer-find` | Focus region | Any | n/a | n/a | n/a | n/a | n/a |
+| `large-layer-find` | Reading order | Reading order | 5 | n/a | n/a | n/a | n/a |
+| `large-layer-find` | Reading order | Snake | 5 | n/a | n/a | n/a | n/a |
+| `large-layer-find` | Reading order | Hilbert curve | 5 | n/a | n/a | n/a | n/a |
+| `large-layer-find` | List | Reading order | 5 | n/a | n/a | n/a | n/a |
+| `large-layer-find` | List | Snake | 5 | n/a | n/a | n/a | n/a |
+| `large-layer-find` | List | Hilbert curve | 5 | n/a | n/a | n/a | n/a |
+| `large-layer-find` | Arrow picker, two steps over 8 arrows | Any | 5 | n/a | n/a | n/a | n/a |
+| `large-layer-find` | Arrow picker, one step | Any | 5 | n/a | n/a | n/a | n/a |
 
 ## The paths taken
 
@@ -176,6 +203,109 @@ The route behind each number, so a result that looks odd can be checked by hand.
 | `large-layer` | List | Hilbert curve | 35 jumps by header or to an end, then 39 steps item by item | 51 jumps by header or to an end, then 60 steps item by item | 51 jumps by header or to an end, then 60 steps item by item |
 | `large-layer` | Arrow picker, two steps over 8 arrows | Any | 144 arrows | 152 arrows, 2 chosen in two steps | 152 arrows, 2 chosen in two steps |
 | `large-layer` | Arrow picker, one step | Any | 144 arrows | 152 arrows | 152 arrows |
+| `large-layer-filter` | Focus region | Any | filter type Agriculture; 2 bigger; 1 E; list; step to the result | filter type Agriculture; no resize; 7 E, 2 S; list; step to the result | filter type Agriculture; no resize; 7 E, 2 S; list; step to the result |
+| `large-layer-filter` | Reading order | Reading order | filter in Woodside; out to the cells, to the cell, in, forward | filter in Woodside; forward through the places | filter in Woodside; forward through the places |
+| `large-layer-filter` | Reading order | Snake | filter type Agriculture; out to the cells, to the cell, in, forward | filter type Agriculture; menu, back to the cells, to the cell, in, forward | filter type Agriculture; menu, back to the cells, to the cell, in, forward |
+| `large-layer-filter` | Reading order | Hilbert curve | filter in Woodside; back through the places | filter type Agriculture; menu, back to the cells, to the cell, in, forward | filter type Agriculture; menu, back to the cells, to the cell, in, forward |
+| `large-layer-filter` | List | Reading order | filter in Woodside; 23 steps item by item | filter in Woodside; 23 steps item by item | filter in Woodside; 23 steps item by item |
+| `large-layer-filter` | List | Snake | filter type Agriculture; 2 jumps by header or to an end, then 12 steps item by item | filter type Agriculture; 2 jumps by header or to an end, then 12 steps item by item | filter type Agriculture; 2 jumps by header or to an end, then 12 steps item by item |
+| `large-layer-filter` | List | Hilbert curve | filter type Agriculture; 3 jumps by header or to an end, then 15 steps item by item | filter type Agriculture; 3 jumps by header or to an end, then 15 steps item by item | filter type Agriculture; 3 jumps by header or to an end, then 15 steps item by item |
+| `large-layer-filter` | Arrow picker, two steps over 8 arrows | Any | filter in Woodside; 7 arrows | filter in Woodside; 7 arrows | filter in Woodside; 7 arrows |
+| `large-layer-filter` | Arrow picker, one step | Any | filter in Woodside; 7 arrows | filter in Woodside; 7 arrows | filter in Woodside; 7 arrows |
+| `large-layer-find` | Focus region | Any | n/a | n/a | n/a |
+| `large-layer-find` | Reading order | Reading order | Slash, type "453", Enter | n/a | n/a |
+| `large-layer-find` | Reading order | Snake | Slash, type "453", Enter | n/a | n/a |
+| `large-layer-find` | Reading order | Hilbert curve | Slash, type "453", Enter | n/a | n/a |
+| `large-layer-find` | List | Reading order | Slash, type "453", Enter | n/a | n/a |
+| `large-layer-find` | List | Snake | Slash, type "453", Enter | n/a | n/a |
+| `large-layer-find` | List | Hilbert curve | Slash, type "453", Enter | n/a | n/a |
+| `large-layer-find` | Arrow picker, two steps over 8 arrows | Any | Slash, type "453", Enter | n/a | n/a |
+| `large-layer-find` | Arrow picker, one step | Any | Slash, type "453", Enter | n/a | n/a |
+
+## With zone moves
+
+Reading order and the arrow picker can go up to the zone a place is in (U, or "Go up to
+the zone this is in" in the menu) and into a zone (I, or "Go inside this zone"). The
+results above do not use those moves. Here the search may: it tries going up one level,
+two levels and so on, across to the zone the target is in, and down again, and keeps the
+cheapest path, which is the plain one where the zones do not help. With switches, up and
+in are rows of the command menu, so each costs opening the menu and moving to the row.
+
+Each cell is "without zone moves / with zone moves": presses for the keyboard and for two
+switches, time for one switch.
+
+| Task | Mode | Order | Keyboard | Two switches | One switch time |
+| --- | --- | --- | --- | --- | --- |
+| `short-hop` | Reading order | Reading order | 2 / 2 | 3 / 3 | 0 s / 0 s |
+| `short-hop` | Reading order | Snake | 1 / 1 | 4 / 4 | 1.5 s / 1.5 s |
+| `short-hop` | Reading order | Hilbert curve | 2 / 2 | 2 / 2 | 4.5 s / 4.5 s |
+| `short-hop` | Arrow picker, two steps over 8 arrows | Any | 5 / 5 | 11 / 11 | 15 s / 15 s |
+| `short-hop` | Arrow picker, one step | Any | 5 / 5 | 11 / 11 | 15 s / 15 s |
+| `long-hop` | Reading order | Reading order | 4 / 4 | 15 / 15 | 18 s / 18 s |
+| `long-hop` | Reading order | Snake | 6 / 6 | 13 / 13 | 15 s / 15 s |
+| `long-hop` | Reading order | Hilbert curve | 7 / 7 | 10 / 10 | 10.5 s / 10.5 s |
+| `long-hop` | Arrow picker, two steps over 8 arrows | Any | 17 / 14 | 17 / 17 | 15 s / 15 s |
+| `long-hop` | Arrow picker, one step | Any | 17 / 14 | 17 / 17 | 15 s / 15 s |
+| `edge` | Reading order | Reading order | 8 / 8 | 9 / 9 | 9 s / 9 s |
+| `edge` | Reading order | Snake | 4 / 4 | 5 / 5 | 9 s / 9 s |
+| `edge` | Reading order | Hilbert curve | 6 / 6 | 9 / 9 | 9 s / 9 s |
+| `edge` | Arrow picker, two steps over 8 arrows | Any | 10 / 10 | 10 / 10 | 10.5 s / 10.5 s |
+| `edge` | Arrow picker, one step | Any | 10 / 10 | 10 / 10 | 10.5 s / 10.5 s |
+| `polygon` | Reading order | Reading order | 6 / 6 | 7 / 7 | 12 s / 12 s |
+| `polygon` | Reading order | Snake | 6 / 6 | 9 / 9 | 15 s / 15 s |
+| `polygon` | Reading order | Hilbert curve | 4 / 4 | 15 / 15 | 18 s / 18 s |
+| `polygon` | Arrow picker, two steps over 8 arrows | Any | 15 / 15 | 17 / 17 | 22.5 s / 22.5 s |
+| `polygon` | Arrow picker, one step | Any | 15 / 15 | 23 / 23 | 33 s / 33 s |
+| `crowded` | Reading order | Reading order | 4 / 4 | 13 / 13 | 15 s / 15 s |
+| `crowded` | Reading order | Snake | 2 / 2 | 2 / 2 | 4.5 s / 4.5 s |
+| `crowded` | Reading order | Hilbert curve | 9 / 6 | 10 / 10 | 16.5 s / 16.5 s |
+| `crowded` | Arrow picker, two steps over 8 arrows | Any | 4 / 4 | 11 / 11 | 12 s / 12 s |
+| `crowded` | Arrow picker, one step | Any | 4 / 4 | 11 / 11 | 12 s / 12 s |
+| `unnamed` | Reading order | Reading order | 7 / 7 | 13 / 13 | 15 s / 15 s |
+| `unnamed` | Reading order | Snake | 6 / 6 | 12 / 12 | 13.5 s / 13.5 s |
+| `unnamed` | Reading order | Hilbert curve | 8 / 8 | 11 / 11 | 12 s / 12 s |
+| `unnamed` | Arrow picker, two steps over 8 arrows | Any | 5 / 5 | 5 / 5 | 6 s / 6 s |
+| `unnamed` | Arrow picker, one step | Any | 5 / 5 | 5 / 5 | 6 s / 6 s |
+| `large-layer` | Reading order | Reading order | 32 / 31 | 33 / 33 | 45 s / 45 s |
+| `large-layer` | Reading order | Snake | 37 / 37 | 38 / 38 | 52.5 s / 52.5 s |
+| `large-layer` | Reading order | Hilbert curve | 39 / 30 | 135 / 114 | 198 s / 160.5 s |
+| `large-layer` | Arrow picker, two steps over 8 arrows | Any | 362 / 31 | 421 / 60 | 402 s / 70.5 s |
+| `large-layer` | Arrow picker, one step | Any | 362 / 31 | 418 / 60 | 400.5 s / 72 s |
+
+The zone paths that were cheaper than the plain ones:
+
+| Task | Mode | Order | Input | Path | Presses | Scan steps |
+| --- | --- | --- | --- | --- | --- | --- |
+| `long-hop` | Arrow picker, two steps over 8 arrows | Any | Keyboard | 2 up, 2 arrows to the zone, in, 1 arrow to the zone, in, 1 arrow | 14 | 0 |
+| `long-hop` | Arrow picker, one step | Any | Keyboard | 2 up, 2 arrows to the zone, in, 1 arrow to the zone, in, 1 arrow | 14 | 0 |
+| `crowded` | Reading order | Hilbert curve | Keyboard | 2 up, in, back through the places to the zone, in, forward through the places | 6 | 0 |
+| `large-layer` | Reading order | Reading order | Keyboard | 1 up, forward through the places to the zone, in, forward through the places | 31 | 0 |
+| `large-layer` | Reading order | Hilbert curve | Keyboard | 1 up, out to the cells, to the cell, in, forward to the zone, in, back through the places | 30 | 0 |
+| `large-layer` | Reading order | Hilbert curve | Two switches | 1 up, menu, back to the cells, to the cell, in, forward to the zone, in, forward through the places | 114 | 0 |
+| `large-layer` | Reading order | Hilbert curve | One switch | 1 up, menu, back to the cells, to the cell, in, forward to the zone, in, forward through the places | 8 | 107 |
+| `large-layer` | Arrow picker, two steps over 8 arrows | Any | Keyboard | 1 up, 2 arrows to the zone, in, 7 arrows | 31 | 0 |
+| `large-layer` | Arrow picker, two steps over 8 arrows | Any | Two switches | 1 up, 2 arrows, 1 chosen in two steps to the zone, in, 7 arrows | 60 | 0 |
+| `large-layer` | Arrow picker, two steps over 8 arrows | Any | One switch | 1 up, 2 arrows, 1 chosen in two steps to the zone, in, 7 arrows | 14 | 46 |
+| `large-layer` | Arrow picker, one step | Any | Keyboard | 1 up, 2 arrows to the zone, in, 7 arrows | 31 | 0 |
+| `large-layer` | Arrow picker, one step | Any | Two switches | 1 up, 2 arrows to the zone, in, 7 arrows | 60 | 0 |
+| `large-layer` | Arrow picker, one step | Any | One switch | 1 up, 2 arrows to the zone, in, 7 arrows | 13 | 47 |
+
+## Filter and find compared with `large-layer`
+
+The same start and the same target, done three ways: with the mode's plain moves, with
+a filter set first, and with find by name. Presses, and for one switch the time.
+
+| Mode | Order | Keyboard: plain | with a filter | with find | Two switches: plain | with a filter | One switch: plain | with a filter |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Focus region | Any | 27 | 32 | n/a | 35 | 56 | 27 presses, 8 steps, 13.5 s | 28 presses, 28 steps, 43.5 s |
+| Reading order | Reading order | 32 | 37 | 5 | 33 | 48 | 4 presses, 30 steps, 45 s | 6 presses, 43 steps, 64.5 s |
+| Reading order | Snake | 37 | 32 | 5 | 38 | 39 | 4 presses, 35 steps, 52.5 s | 9 presses, 31 steps, 46.5 s |
+| Reading order | Hilbert curve | 39 | 39 | 5 | 135 | 66 | 4 presses, 132 steps, 198 s | 9 presses, 58 steps, 87 s |
+| List | Reading order | 78 | 38 | 5 | 199 | 49 | 121 presses, 79 steps, 118.5 s | 6 presses, 44 steps, 66 s |
+| List | Snake | 34 | 28 | 5 | 37 | 37 | 7 presses, 31 steps, 46.5 s | 10 presses, 28 steps, 42 s |
+| List | Hilbert curve | 74 | 32 | 5 | 213 | 45 | 103 presses, 111 steps, 166.5 s | 12 presses, 34 steps, 51 s |
+| Arrow picker, two steps over 8 arrows | Any | 362 | 33 | 5 | 421 | 52 | 154 presses, 267 steps, 402 s | 12 presses, 40 steps, 61.5 s |
+| Arrow picker, one step | Any | 362 | 33 | 5 | 418 | 52 | 152 presses, 266 steps, 400.5 s | 12 presses, 40 steps, 61.5 s |
 
 ## History: the Milestone 2 table
 

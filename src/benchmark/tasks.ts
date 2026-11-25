@@ -17,9 +17,14 @@ export interface BenchmarkTask {
   targetLabel: string;
   /** The question the task stands for, as a tester reads it. */
   question: string;
+  /**
+   * (M4) What the task is to be done with, when it is not the mode's plain moves: a filter
+   * set first, or find by name. The benchmark then measures that way of doing it.
+   */
+  uses?: 'filter' | 'find';
 }
 
-export const BENCHMARK_TASKS: readonly BenchmarkTask[] = file.tasks;
+export const BENCHMARK_TASKS: readonly BenchmarkTask[] = file.tasks as BenchmarkTask[];
 
 export function benchmarkTask(id: string | null | undefined): BenchmarkTask | null {
   return BENCHMARK_TASKS.find((task) => task.id === id) ?? null;

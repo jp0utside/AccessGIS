@@ -12,8 +12,24 @@ export interface Row {
   task: BenchmarkTask;
   variant: Variant;
   order: OrderKind | null;
-  measures: Record<InputProfileId, Measure>;
+  /** Null where the mode or the input profile has no such path (find takes typing). */
+  measures: Record<InputProfileId, Measure | null>;
+  /**
+   * The same task with zone moves allowed, for the modes that have them: the cheaper of the
+   * plain path and the paths that go up to a zone and down again. Null for the other modes.
+   */
+  zones: Record<InputProfileId, Measure | null> | null;
 }
+
+const NONE = 'n/a';
+const inputs = (m: Measure | null | undefined): string => (m ? String(m.inputs) : NONE);
+const timed = (m: Measure | null | undefined): string =>
+  m ? m.inputs + ' presses, ' + m.scanSteps + ' steps, ' + seconds(m.seconds ?? 0) : NONE;
+const modeCells = (row: Row): string[] => [
+  row.variant.label,
+  row.order ? ORDER_LABELS[row.order] : 'Any',
+];
+const line = (cells: (string | number)[]): string => '| ' + cells.join(' | ') + ' |';
 
 /** The Milestone 2 table, kept as history. Its numbers cannot be compared across modes. */
 const HISTORY = `## History: the Milestone 2 table
@@ -31,6 +47,109 @@ the mode starts". Scan steps lasted 0.4 to 1 second in those tests.
 | \`reading-order\`, Hilbert order | 6 | 6 | 1, and 5 scan steps |
 | \`arrow-picker\` | 21 | 21 | 5, and 16 scan steps |
 `;
+
+/**
+ * Zone moves (docs/DESIGN.md section 13.4): the same tasks, with going up to the zone a place
+ * is in, and into a zone, allowed in the modes that have those moves.
+ */
+function zoneSection(rows: Row[]): string[] {
+  const zoned = rows.filter((row) => row.zones);
+  if (zoned.length === 0) return [];
+  const pair = (row: Row, profile: InputProfileId): string => {
+    const plain = row.measures[profile];
+    const zone = row.zones![profile];
+    if (!plain || !zone) return NONE;
+    return profile === 'switch1'
+      ? seconds(plain.seconds ?? 0) + ' / ' + seconds(zone.seconds ?? 0)
+      : plain.inputs + ' / ' + zone.inputs;
+  };
+  const changed = (row: Row, profile: InputProfileId): boolean =>
+    row.zones![profile]?.route !== row.measures[profile]?.route;
+  return [
+    '## With zone moves',
+    '',
+    'Reading order and the arrow picker can go up to the zone a place is in (U, or "Go up to',
+    'the zone this is in" in the menu) and into a zone (I, or "Go inside this zone"). The',
+    'results above do not use those moves. Here the search may: it tries going up one level,',
+    'two levels and so on, across to the zone the target is in, and down again, and keeps the',
+    'cheapest path, which is the plain one where the zones do not help. With switches, up and',
+    'in are rows of the command menu, so each costs opening the menu and moving to the row.',
+    '',
+    'Each cell is "without zone moves / with zone moves": presses for the keyboard and for two',
+    'switches, time for one switch.',
+    '',
+    '| Task | Mode | Order | Keyboard | Two switches | One switch time |',
+    '| --- | --- | --- | --- | --- | --- |',
+    ...zoned.map((row) =>
+      line([
+        '`' + row.task.id + '`',
+        ...modeCells(row),
+        pair(row, 'keyboard'),
+        pair(row, 'switch2'),
+        pair(row, 'switch1'),
+      ]),
+    ),
+    '',
+    'The zone paths that were cheaper than the plain ones:',
+    '',
+    '| Task | Mode | Order | Input | Path | Presses | Scan steps |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
+    ...zoned.flatMap((row) =>
+      (['keyboard', 'switch2', 'switch1'] as const)
+        .filter((profile) => changed(row, profile))
+        .map((profile) =>
+          line([
+            '`' + row.task.id + '`',
+            ...modeCells(row),
+            { keyboard: 'Keyboard', switch2: 'Two switches', switch1: 'One switch' }[profile],
+            row.zones![profile]!.route,
+            row.zones![profile]!.inputs,
+            row.zones![profile]!.scanSteps,
+          ]),
+        ),
+    ),
+    '',
+  ];
+}
+
+/** Filter and find set beside the plain task they were made from (section 13.3). */
+function filterSection(rows: Row[]): string[] {
+  const special = rows.filter((row) => row.task.uses);
+  if (special.length === 0) return [];
+  const of = (row: Row, id: string): Row | undefined =>
+    rows.find(
+      (other) =>
+        other.task.id === id && other.variant.id === row.variant.id && other.order === row.order,
+    );
+  const base = [...new Set(special.map((row) => row.task.id.replace(/-(filter|find)$/, '')))];
+  return base.flatMap((id) => {
+    const plain = rows.filter((row) => row.task.id === id);
+    return [
+      '## Filter and find compared with `' + id + '`',
+      '',
+      "The same start and the same target, done three ways: with the mode's plain moves, with",
+      'a filter set first, and with find by name. Presses, and for one switch the time.',
+      '',
+      '| Mode | Order | Keyboard: plain | with a filter | with find | Two switches: plain | with a filter | One switch: plain | with a filter |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+      ...plain.map((row) => {
+        const filter = of(row, id + '-filter');
+        const find = of(row, id + '-find');
+        return line([
+          ...modeCells(row),
+          inputs(row.measures.keyboard),
+          inputs(filter?.measures.keyboard),
+          inputs(find?.measures.keyboard),
+          inputs(row.measures.switch2),
+          inputs(filter?.measures.switch2),
+          timed(row.measures.switch1),
+          timed(filter?.measures.switch1),
+        ]);
+      }),
+      '',
+    ];
+  });
+}
 
 const seconds = (value: number): string =>
   (Number.isInteger(value) ? String(value) : value.toFixed(1)) + ' s';
@@ -66,6 +185,15 @@ export function renderBenchmark(rows: Row[], extra: string[] = []): string {
     '- The focus region asks the county service in the app. Here its query is answered from',
     '  the snapshot, so the result is the same every time.',
     '- The order setting only changes the modes that follow the layer order.',
+    "- The results below use the mode's plain moves only. Paths that may also go up to a zone",
+    '  and into a zone are in "With zone moves".',
+    '- A task marked "with a filter" is done by setting a filter from the command menu first,',
+    '  and every press of that is counted. Each filter the menu offers that the target passes',
+    '  is tried, and the cheapest path is kept. A task marked "with find by name" is done with',
+    '  the Slash key, the fewest letters that list the target, and Enter. Find takes typing, so',
+    '  it is measured for the keyboard only, and "' +
+      NONE +
+      '" stands where there is no such path.',
     '',
     '## Tasks',
     '',
@@ -86,20 +214,15 @@ export function renderBenchmark(rows: Row[], extra: string[] = []): string {
     '| --- | --- | --- | --- | --- | --- | --- | --- |',
     ...rows.map((row) => {
       const one = row.measures.switch1;
-      return (
-        '| `' +
-        [
-          row.task.id + '`',
-          row.variant.label,
-          row.order ? ORDER_LABELS[row.order] : 'Any',
-          row.measures.keyboard.inputs,
-          row.measures.switch2.inputs,
-          one.inputs,
-          one.scanSteps,
-          seconds(one.seconds ?? 0),
-        ].join(' | ') +
-        ' |'
-      );
+      return line([
+        '`' + row.task.id + '`',
+        ...modeCells(row),
+        inputs(row.measures.keyboard),
+        inputs(row.measures.switch2),
+        inputs(one),
+        one ? one.scanSteps : NONE,
+        one ? seconds(one.seconds ?? 0) : NONE,
+      ]);
     }),
     '',
     '## The paths taken',
@@ -108,20 +231,18 @@ export function renderBenchmark(rows: Row[], extra: string[] = []): string {
     '',
     '| Task | Mode | Order | Keyboard | Two switches | One switch |',
     '| --- | --- | --- | --- | --- | --- |',
-    ...rows.map(
-      (row) =>
-        '| `' +
-        [
-          row.task.id + '`',
-          row.variant.label,
-          row.order ? ORDER_LABELS[row.order] : 'Any',
-          row.measures.keyboard.route,
-          row.measures.switch2.route,
-          row.measures.switch1.route,
-        ].join(' | ') +
-        ' |',
+    ...rows.map((row) =>
+      line([
+        '`' + row.task.id + '`',
+        ...modeCells(row),
+        row.measures.keyboard?.route ?? NONE,
+        row.measures.switch2?.route ?? NONE,
+        row.measures.switch1?.route ?? NONE,
+      ]),
     ),
     '',
+    ...zoneSection(rows),
+    ...filterSection(rows),
     ...extra,
     HISTORY,
   ];
