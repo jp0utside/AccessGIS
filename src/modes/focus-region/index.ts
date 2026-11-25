@@ -20,12 +20,15 @@ import {
   joinList,
 } from '../../describe/phrases';
 import type { Binding } from '../../input/profiles';
+import { commandNeeds } from '../../data/needs';
 import {
   COMMON_COMMANDS,
   announceCore,
   commonKeyboardBindings,
   helpFromBindings,
+  kitOf,
   menuBindings,
+  needsContext,
   renderCore,
   scanBindings,
   showFeature,
@@ -175,7 +178,15 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
     const query =
       options.query ??
       liveRegionQueryFor(meta.omittedFields?.length ? meta.fields.map((f) => f.name) : null);
-    query(def.url, meta.objectIdField, bbox()).then(
+    const listed = query(def.url, meta.objectIdField, bbox()).then((answer) => {
+      // The list is made of the snapshot's own facts, so those are loaded first.
+      const ids = answer.features
+        .map((f) => f.id)
+        .filter((id): id is FeatureId => id !== null && c.session.has(id, layerId));
+      const wait = c.session.scenario.store.ensure(() => [{ layer: layerId, kind: 'core', ids }]);
+      return wait ? wait.then(() => answer) : answer;
+    });
+    listed.then(
       (answer) => {
         if (ctx !== c || asked !== generation) return;
         const features: FeatureFacts[] = [];
@@ -311,6 +322,17 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
     },
     menuAccess: 'the last action',
 
+    needs(what, _args, c) {
+      // The region starts on a feature when asked to: that feature's place is read.
+      if (what === 'enter') return kitOf(mode, c)(c.session.layerId, startFeature(c));
+      if (what === 'region.act' && ctx) {
+        // The switch does the action that was just heard, so it needs what that needs.
+        const action = actions()[scanIndex];
+        return action ? commandNeeds(needsContext(mode, c), action.command, action.args) : [];
+      }
+      return [];
+    },
+
     announce(result, c) {
       const { verbosity } = c.settings.get();
       const brief = verbosity === 'brief';
@@ -322,7 +344,8 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
           }
           return 'Region ' + distanceText(result.widthM) + ' wide.';
         case 'pending':
-          return 'Searching.';
+          // A command that only waits for its data says nothing unless the wait goes on.
+          return result.what === 'region-query' ? 'Searching.' : null;
         case 'regionListed': {
           if (result.count === 0) return 'No ' + result.noun.many + ' here.';
           const spoken = result.names.slice(0, NAMES_SPOKEN);

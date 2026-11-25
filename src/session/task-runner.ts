@@ -10,8 +10,11 @@ import type { TaskOutcome, TaskResult } from './recorder';
 export interface TaskRunnerDeps {
   registry: CommandRegistry;
   session: Session;
-  /** Put the mode at the start of the task: its layer and its start feature, clean state. */
-  restart(task: BenchmarkTask): void;
+  /**
+   * Put the mode at the start of the task: its layer and its start feature, clean state. It
+   * may take a moment (the start's data is loaded first); the task starts when it is done.
+   */
+  restart(task: BenchmarkTask): void | Promise<void>;
   modeId(): string;
   profile(): string;
   now?(): number;
@@ -39,9 +42,16 @@ export class TaskRunner {
     this.stopWatching = deps.registry.onResult((entry) => {
       const run = this.running;
       if (!run) return;
-      if (entry.source?.auto) {
+      // A command that waited for data is logged twice: when it was asked for, with its
+      // input, and when it ran. It is counted once, and judged when it ran.
+      if (entry.result.kind === 'pending' && entry.result.what === 'data') {
+        if (entry.source?.auto) run.scanSteps++;
+        return;
+      }
+      const cause = entry.deferred ? (entry.origin ?? entry.source) : entry.source;
+      if (cause?.auto) {
         // The scan passing over the target is not finding it: the tester has to act there.
-        run.scanSteps++;
+        if (!entry.deferred) run.scanSteps++;
         return;
       }
       const { session } = this.deps;
@@ -60,19 +70,26 @@ export class TaskRunner {
     return () => this.listeners.delete(listener);
   }
 
-  /** Start a task. A task that was still running is left unfinished. */
-  start(task: BenchmarkTask): void {
+  /**
+   * Start a task. A task that was still running is left unfinished. The clock starts when
+   * the mode is at the task's start, which is at once unless data had to be loaded first.
+   */
+  start(task: BenchmarkTask): void | Promise<void> {
     if (this.running) this.end('abandoned');
-    this.deps.restart(task);
-    const { registry } = this.deps;
-    this.running = {
-      task,
-      startedAt: this.now(),
-      inputs: registry.inputCount(),
-      dropped: registry.ignored.length,
-      scanSteps: 0,
+    const begin = (): void => {
+      const { registry } = this.deps;
+      this.running = {
+        task,
+        startedAt: this.now(),
+        inputs: registry.inputCount(),
+        dropped: registry.ignored.length,
+        scanSteps: 0,
+      };
+      for (const listener of [...this.listeners]) listener({ type: 'start', task });
     };
-    for (const listener of [...this.listeners]) listener({ type: 'start', task });
+    const ready = this.deps.restart(task);
+    if (ready) return ready.then(begin);
+    begin();
   }
 
   /** The tester gives up. Null when no task is running. */

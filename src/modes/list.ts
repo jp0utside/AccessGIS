@@ -28,6 +28,7 @@ import {
   announceCore,
   commonKeyboardBindings,
   helpFromBindings,
+  kitOf,
   menuBindings,
   renderCore,
   scanBindings,
@@ -96,8 +97,16 @@ export function createListMode(): Mode {
   let ctx: ModeContext | null = null;
   let stop: (() => void) | null = null;
   let groups: ListGroup[] = [];
-  /** For every feature: its group, its line of text and its number in the list. */
-  let lines = new Map<FeatureId, { group: number; text: string; index: number }>();
+  /** The first item of every group, whether or not its line has loaded. */
+  let groupFirst: FeatureId[] = [];
+  /** The list's items in order. */
+  let order: FeatureId[] = [];
+  /** For every feature: its group and its place in the list, from 0. */
+  let lines = new Map<FeatureId, { group: number; index: number }>();
+  /** False while lines of a large layer are still loading (docs/DESIGN.md section 13.2). */
+  let complete = true;
+  /** Stops the loading of the rest of the list. */
+  let stopFilling: (() => void) | null = null;
   /** What the group headers are. "zone" falls back to "cell" where no feature has a zone. */
   let grouping: ListGroups = 'zone';
   /** Where the view was last put, so the next change of view knows how far the move is. */
@@ -108,37 +117,52 @@ export function createListMode(): Mode {
   const noun = () => layerDef(ctx!.session.layerId).noun;
 
   /** The city a feature is in, or failing that its district: the name a list reader expects. */
-  const zoneOf = (id: FeatureId): string | null => {
-    const context = ctx!.session.layer.context.features[String(id)];
-    return context?.city?.name ?? context?.district?.name ?? null;
+  const zoneOf = (id: FeatureId): string | null => ctx!.session.zoneName(id);
+
+  /**
+   * The line of an item: its name, its zone, and how it lies from the item before it. Null
+   * while the item, or the item before it, has not loaded: the step from one to the other is
+   * stored with the item it starts from.
+   */
+  const lineText = (id: FeatureId): string | null => {
+    const { session } = ctx!;
+    const index = lines.get(id)?.index;
+    if (index === undefined || !session.isLoaded(id)) return null;
+    const previous = index > 0 ? order[index - 1] : undefined;
+    // The step from the item before, computed in the build step for this order.
+    const hop = previous === undefined ? null : (seq().next[String(previous)] ?? null);
+    if (previous !== undefined && !hop && !session.isLoaded(previous)) return null;
+    return listItemText(
+      session.facts(id).label,
+      // Under a zone header the zone is already said.
+      grouping === 'zone' ? null : zoneOf(id),
+      hop,
+    );
   };
 
-  /** Build the list from order.json and context.json for the current layer and settings. */
+  /** Build the list from the layer's order and its features' facts, for the current settings. */
   const build = (): void => {
     const { session, settings } = ctx!;
-    const order = seq().order;
+    order = seq().order;
     const wanted = settings.get().listGroups;
     grouping = wanted === 'zone' && !order.some((id) => zoneOf(id) !== null) ? 'cell' : wanted;
     groups = [];
+    groupFirst = [];
     lines = new Map();
+    let loaded = 0;
     const open = (id: string, header: string | null): ListGroup => {
-      const group: ListGroup = { id, header, start: lines.size + 1, items: [] };
+      const group: ListGroup = { id, header, start: lines.size + 1, items: [], count: 0 };
       groups.push(group);
       return group;
     };
     const add = (group: ListGroup, id: FeatureId): void => {
       const index = lines.size;
-      const previous = order[index - 1];
-      // The step from the item before, computed in the build step for this order.
-      const hop = previous === undefined ? null : (seq().next[String(previous)] ?? null);
-      const text = listItemText(
-        session.facts(id).label,
-        // Under a zone header the zone is already said.
-        grouping === 'zone' ? null : zoneOf(id),
-        hop,
-      );
-      group.items.push({ id, text });
-      lines.set(id, { group: groups.length - 1, text, index });
+      lines.set(id, { group: groups.length - 1, index });
+      if (group.count++ === 0) groupFirst.push(id);
+      const text = lineText(id);
+      if (text === null) return;
+      group.items.push({ id, text, number: index + 1 });
+      loaded++;
     };
     if (grouping === 'cell') {
       const cells = new Map(session.layer.order.cells.map((c) => [c.id, c]));
@@ -173,6 +197,7 @@ export function createListMode(): Mode {
       const group = open('all', null);
       for (const id of order) add(group, id);
     }
+    complete = loaded === lines.size;
     list().show({
       title:
         capitalize(noun().many) +
@@ -180,7 +205,49 @@ export function createListMode(): Mode {
         ORDER_LABELS[settings.get().order].toLowerCase() +
         (settings.get().order === 'reading' ? '' : ' order'),
       groups,
+      ...(complete ? {} : { loading: { loaded, total: lines.size } }),
     });
+  };
+
+  /**
+   * A large layer arrives cell by cell. The item the focus is on is here already; the rest of
+   * the list is loaded in the list's own order, a few cells at a time, and the lines are put
+   * in as they arrive. Nothing is announced: the list is page content that fills in.
+   */
+  const fillInTheRest = (): void => {
+    stopFilling?.();
+    stopFilling = null;
+    if (complete) return;
+    const c = ctx!;
+    const store = c.session.scenario.store;
+    const layerId = c.session.layerId;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const stillHere = (): boolean => !stopped && ctx === c && c.session.layerId === layerId;
+    const stopListening = store.onLoad((loadedLayer) => {
+      if (loadedLayer !== layerId || complete || timer !== null || !stillHere()) return;
+      // Many cells arrive close together: the list is drawn again at most a few times a second.
+      timer = setTimeout(() => {
+        timer = null;
+        if (!stillHere()) return;
+        build();
+        list().setCurrent(c.session.focusId);
+      }, 300);
+    });
+    stopFilling = () => {
+      stopped = true;
+      stopListening();
+      if (timer !== null) clearTimeout(timer);
+    };
+    void (async () => {
+      const cells = seq().cells;
+      const rows = seq().rows;
+      for (let i = 0; i < cells.length && stillHere(); i += 4) {
+        // One feature of a cell stands for the cell's part.
+        const ids = cells.slice(i, i + 4).map((cell) => rows[cell]?.[0]?.[0]);
+        await store.ensure(() => [{ layer: layerId, kind: 'core', ids }])?.catch(() => undefined);
+      }
+    })();
   };
 
   /** Move the focus to an item, as a jump: Home, End, a header jump or a click on a line. */
@@ -200,19 +267,26 @@ export function createListMode(): Mode {
     };
   };
 
-  const toGroup = (command: 'list.nextGroup' | 'list.prevGroup'): CommandResult => {
-    if (groups.length === 0) return { kind: 'blocked', command, reason: 'empty' };
-    if (groups.length === 1) return { kind: 'blocked', command, reason: 'no-groups' };
+  /** The item a header jump goes to: the first item under the next or the previous header. */
+  const groupTarget = (
+    command: 'list.nextGroup' | 'list.prevGroup',
+  ): { id: FeatureId | undefined; wrapped: boolean } => {
     const focusId = ctx!.session.focusId;
     const at = focusId === null ? -1 : (lines.get(focusId)?.group ?? -1);
     const forward = command === 'list.nextGroup';
     let next: number;
     if (forward) next = at + 1;
     // Back from the middle of a group goes to its own header first, as headings do.
-    else next = at === -1 ? groups.length - 1 : groups[at]!.items[0]!.id === focusId ? at - 1 : at;
+    else next = at === -1 ? groups.length - 1 : groupFirst[at] === focusId ? at - 1 : at;
     const wrapped = next < 0 || next >= groups.length;
-    const group = groups[(next + groups.length) % groups.length]!;
-    return jump(command, group.items[0]?.id, wrapped);
+    return { id: groupFirst[(next + groups.length) % groups.length], wrapped };
+  };
+
+  const toGroup = (command: 'list.nextGroup' | 'list.prevGroup'): CommandResult => {
+    if (groups.length === 0) return { kind: 'blocked', command, reason: 'empty' };
+    if (groups.length === 1) return { kind: 'blocked', command, reason: 'no-groups' };
+    const target = groupTarget(command);
+    return jump(command, target.id, target.wrapped);
   };
 
   const extensions: Partial<Record<CommandId, CommandHandler>> = {
@@ -261,6 +335,7 @@ export function createListMode(): Mode {
         shownAt = null;
         renderCore(result, ctx!);
         build();
+        fillInTheRest();
         if (result.focus) show(result.focus);
         else list().setCurrent(null);
         break;
@@ -289,9 +364,9 @@ export function createListMode(): Mode {
     const group = line ? groups[line.group] : undefined;
     const cameFrom = from ? lines.get(from.id)?.group : undefined;
     if (group?.header && line!.group !== cameFrom) {
-      parts.push(group.header + ', ' + countNoun(group.items.length, noun()) + '.');
+      parts.push(group.header + ', ' + countNoun(group.count, noun()) + '.');
     }
-    parts.push((line?.text ?? to.label) + '.');
+    parts.push((lineText(to.id) ?? to.label) + '.');
     if (result.position) parts.push(result.position.index + ' of ' + result.position.total + '.');
     if (verbosity === 'full') parts.push(nearestText(to));
     return parts.filter(Boolean).join(' ');
@@ -338,6 +413,32 @@ export function createListMode(): Mode {
       hint: 'List of places with a map. Press Enter to use it. Escape leaves it.',
     },
     menuAccess: 'Select on an item',
+
+    // An item's line says how it lies from the item before it, and that step is stored with
+    // the item it starts from.
+    focusNeeds(layerId, id, c) {
+      const ids = c.session.sequence(layerId).order;
+      const at = ids.indexOf(id);
+      return at > 0 ? [{ layer: layerId, kind: 'core', ids: [ids[at - 1]] }] : [];
+    },
+    needs(what, _args, c) {
+      const layer = c.session.layerId;
+      const kit = kitOf(mode, c);
+      const ids = c.session.sequence().order;
+      switch (what) {
+        case 'enter':
+          return kit(layer, startFeature(c) ?? ids[0]);
+        case 'list.first':
+          return kit(layer, ids[0]);
+        case 'list.last':
+          return kit(layer, ids[ids.length - 1]);
+        case 'list.nextGroup':
+        case 'list.prevGroup':
+          return ctx ? kit(layer, groupTarget(what).id) : [];
+        default:
+          return [];
+      }
+    },
     // Switch users have these in the menu; a keyboard has a key for each.
     menuItems: () => [
       {
@@ -397,6 +498,7 @@ export function createListMode(): Mode {
           if (settings.order !== previous.order || settings.listGroups !== previous.listGroups) {
             // Another order or other headers: the same items, the same place, a new list.
             build();
+            fillInTheRest();
             list().setCurrent(c.session.focusId);
           }
           if (settings.listView !== previous.listView) list().setView(settings.listView);
@@ -434,9 +536,13 @@ export function createListMode(): Mode {
               (listView === 'both' ? '' : LIST_VIEW_LABELS[listView] + '. ') +
               item,
       );
+      // The rest of a large layer's list is asked for only now, after the announcement.
+      fillInTheRest();
     },
 
     exit() {
+      stopFilling?.();
+      stopFilling = null;
       stop?.();
       stop = null;
       // The page shows the map as usual again, and the list is emptied.

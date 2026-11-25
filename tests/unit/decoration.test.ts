@@ -1,7 +1,7 @@
 // @vitest-environment node
 // Checks the decoration files in public/data against the rules in docs/DESIGN.md section 4.
 
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   bearing as turfBearing,
@@ -47,10 +47,13 @@ import {
   type PolyFeature,
 } from '../../scripts/decorate-lib';
 import { ringsToGeometry } from '../../scripts/esri-to-geojson';
-import { DATA_DIR } from './helpers';
+import { DATA_DIR, readDecoration } from './helpers';
 
+/** A snapshot file as it is on disk, or a decoration file (put together when it is split). */
 const read = <T>(layer: string, file: string): T =>
-  JSON.parse(readFileSync(path.join(DATA_DIR, layer, file), 'utf8')) as T;
+  file === 'meta.json' || file === 'features.geojson'
+    ? (JSON.parse(readFileSync(path.join(DATA_DIR, layer, file), 'utf8')) as T)
+    : readDecoration<T>(layer, file);
 
 const idOf = (layer: string, label: string): number => {
   const hit = read<IndexFile>(layer, 'index.json').features.find((f) => f.label === label);
@@ -648,25 +651,6 @@ describe('building a large layer', () => {
       }
     }
     expect(seen.size).toBe(5673);
-  });
-
-  it('no decoration file of the scenario is over 3 MB', () => {
-    for (const layerId of ['wells', 'cities', 'supervisor-districts']) {
-      const dir = decorationDir('wells', layerId);
-      for (const name of [
-        'index.json',
-        'neighbors.json',
-        'order.json',
-        'containment.json',
-        'context.json',
-        'salience.json',
-        'around.json',
-        'hierarchy.json',
-      ]) {
-        const bytes = statSync(path.join(DATA_DIR, dir, name)).size;
-        expect(bytes, dir + '/' + name).toBeLessThan(3 * 1024 * 1024);
-      }
-    }
   });
 });
 

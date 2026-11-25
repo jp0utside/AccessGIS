@@ -369,6 +369,7 @@ const BLOCKED_TEXT: Record<BlockedReason, string> = {
   'max-size': 'The region cannot get bigger.',
   'no-results': 'No results to step through.',
   'query-failed': 'The search did not work. Try again.',
+  'load-failed': 'That could not be loaded. Check the connection and try again.',
   'bad-arguments': 'That did not work.',
   'menu-closed': 'The menu is closed.',
   'not-scanning': 'Scanning is only used with one switch.',

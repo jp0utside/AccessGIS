@@ -161,6 +161,8 @@ export type BlockedReason =
   | 'max-size'
   | 'no-results'
   | 'query-failed'
+  // (M4) A file the command reads could not be loaded.
+  | 'load-failed'
   | 'bad-arguments'
   | 'menu-closed'
   | 'not-scanning'
@@ -296,7 +298,10 @@ export type CommandResult =
       widthM: number;
       bbox: BBox;
     })
-  | (Base & { kind: 'pending'; what: 'region-query' })
+  // The command has not run yet. region-query: the focus region asked the county service.
+  // data (M4): files the command reads are still loading; it runs when they have arrived, and
+  // its real result follows as a deferred log entry.
+  | (Base & { kind: 'pending'; what: 'region-query' | 'data' })
   | (Base & {
       kind: 'regionListed';
       count: number;
@@ -370,6 +375,11 @@ export interface LogEntry {
   source: InputSource | null;
   /** True for results that arrive after the command returned (for example a live query). */
   deferred: boolean;
+  /**
+   * (M4) For a deferred result of a command that waited for data: the input that asked for
+   * it. `source` stays null there, so that the press is counted once, on the pending entry.
+   */
+  origin?: InputSource | null;
 }
 
 export type CommandHandler = (args: CommandArgs) => CommandResult;

@@ -1,6 +1,8 @@
 // Types for the static snapshots and decoration files in public/data/<layer>/.
 // The files are written by scripts/snapshot.ts and scripts/decorate.ts (docs/DESIGN.md section 4).
 
+import type { DataStore } from './store';
+
 export type FeatureId = number;
 export type LonLat = [lon: number, lat: number];
 /** West, south, east, north in degrees. */
@@ -147,6 +149,80 @@ export interface OrderFile {
   /** Features in one cell whose label points lie within this many meters north to south are one row. */
   rowBandM: number;
   sequences: Record<OrderKind, OrderSequence>;
+  /**
+   * (M4) True for a large layer, whose decoration is split by cell (docs/DESIGN.md section
+   * 13.2). The file is then a skeleton: `features` is empty and so are the `next` and `prev`
+   * steps of every sequence. Both are in the cell parts, and are filled in as parts load.
+   */
+  split?: boolean;
+  /**
+   * (M4) Split layers only: the city (or, failing that, the district) of every feature, so
+   * that a list of the whole layer can have its headers before the cell parts have loaded.
+   * `of` is in step with `order`: an index into `names`, or -1 for a feature in no zone.
+   */
+  zones?: { names: string[]; of: number[] };
+}
+
+/**
+ * (M4) One cell of a split layer: everything about the features of that cell except their
+ * neighbors and what is around them, which are parts of their own (`<cell>.neighbors.json`,
+ * `<cell>.around.json`) because fewer commands need them.
+ */
+export interface CellPart {
+  layer: string;
+  cell: string;
+  index: IndexEntry[];
+  /** Feature id to its position along the Hilbert curve (OrderFile.features[id].hilbert). */
+  hilbert: Record<string, number>;
+  context: Record<string, ContextEntry>;
+  containment: Record<string, Record<string, ZoneHit>>;
+  hierarchy: Record<string, HierarchyEntry>;
+  /** The steps of each order that start at a feature of this cell. */
+  hops: Record<OrderKind, { next: Record<string, Hop>; prev: Record<string, Hop> }>;
+}
+export interface CellNeighborsPart {
+  layer: string;
+  cell: string;
+  features: Record<string, NeighborEntry>;
+}
+export interface CellAroundPart {
+  layer: string;
+  cell: string;
+  features: Record<string, Record<string, NeighborLink[]>>;
+}
+
+/** (M4) The files of one cell of a split layer, inside the layer's decoration folder. */
+export const CELL_FILES = {
+  core: (cell: string): string => 'cells/' + cell + '.json',
+  neighbors: (cell: string): string => 'cells/' + cell + '.neighbors.json',
+  around: (cell: string): string => 'cells/' + cell + '.around.json',
+} as const;
+
+/** (M4) What the manifest says about one layer of a scenario. */
+export interface ManifestLayer {
+  meta: LayerMeta;
+  /** The folder of the layer's decoration files, under the data root. */
+  dir: string;
+  count: number;
+  /** True when the decoration is split by cell. */
+  split: boolean;
+  bbox: BBox;
+  parentLayer: string | null;
+  childLayers: string[];
+  /** The head of files that a split layer has only in parts. */
+  neighbors: Pick<NeighborsFile, 'kind' | 'trimLinksOverM' | 'sectorsOmitted'>;
+  aroundCount: number;
+}
+
+/**
+ * (M4) `scenarios/<id>.json`: the one file a page reads before anything else. It says which
+ * layers the scenario has, where their files are and how they are cut, so that every other
+ * file can wait until a mode or a command needs it.
+ */
+export interface ScenarioManifest {
+  scenario: string;
+  bbox: BBox;
+  layers: Record<string, ManifestLayer>;
 }
 
 export interface ZoneHit {
@@ -223,9 +299,18 @@ export interface HierarchyFile {
   features: Record<string, HierarchyEntry>;
 }
 
-/** Everything the app holds for one layer. */
+/**
+ * Everything the app holds for one layer. Since Milestone 4 the files are loaded when they
+ * are needed (docs/DESIGN.md section 13.2), so each field starts empty and is filled in:
+ * whole files for most layers, cell by cell for a split layer. `count` and `meta` are known
+ * from the start.
+ */
 export interface LayerData {
   meta: LayerMeta;
+  /** How many features the layer has. `features.size` is only how many have loaded. */
+  count: number;
+  /** True when the decoration is split by cell. */
+  split: boolean;
   features: Map<FeatureId, IndexEntry>;
   neighbors: NeighborsFile;
   order: OrderFile;
@@ -244,6 +329,8 @@ export interface ScenarioData {
   layers: Map<string, LayerData>;
   /** Union of the layer extents. */
   bbox: BBox;
+  /** (M4) Loads the layers' files when they are needed. */
+  store: DataStore;
 }
 
 export interface FeatureRef {

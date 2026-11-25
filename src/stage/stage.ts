@@ -210,10 +210,12 @@ export async function renderStage(
     event.preventDefault();
     const step = running?.menu.escapeStep();
     if (!running || !step) return leave();
-    running.registry.run(step.command, step.args, {
-      profile: running.settings.get().profile,
-      input: 'Escape',
-    });
+    running.registry.run(
+      step.command,
+      step.args,
+      { profile: running.settings.get().profile, input: 'Escape' },
+      { urgent: true },
+    );
   });
   /** The mode context, once the data has loaded. */
   let running: ModeContext | null = null;
@@ -353,11 +355,11 @@ export async function renderStage(
     modeId: () => mode.id,
     profile: () => ctx.settings.get().profile,
     // A fresh mode at the task's start: the same clean state as a new page load.
-    restart: (task) => {
+    restart: async (task) => {
       manager.exit();
       ctx.session.setLayer(task.layer);
       ctx.start = task.start;
-      manager.enter(createMode(mode.id)!);
+      await manager.enterWhenReady(createMode(mode.id)!);
       drawMenu();
       host.focus();
     },
@@ -429,8 +431,15 @@ export async function renderStage(
     recorder.persist();
   });
 
-  manager.enter(mode);
-  drawMenu();
   host.focus();
+  try {
+    // The mode starts once the data it begins with is here, and no sooner than that.
+    await manager.enterWhenReady(mode);
+  } catch (error) {
+    console.error(error);
+    announcer.announce('The data could not be loaded. Press Escape to go back.');
+    return;
+  }
+  drawMenu();
   stage.dataset.ready = 'true';
 }

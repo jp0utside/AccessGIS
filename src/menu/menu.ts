@@ -636,6 +636,16 @@ export class MenuController {
     return view.items.find((item) => item.id === itemId) ?? null;
   }
 
+  /**
+   * The command a row would run if it were chosen now, or null for a row that does something
+   * else. Asked before `menu.select` runs, to load what that command reads.
+   */
+  commandOf(itemId?: string): { command: CommandId; args: CommandArgs } | null {
+    if (itemId === undefined && !this.isOpenNow) return null;
+    const act = this.find(itemId)?.act;
+    return act?.type === 'command' ? { command: act.command, args: act.args ?? {} } : null;
+  }
+
   select(command: CommandId, itemId?: string): CommandResult {
     if (itemId === undefined && !this.isOpenNow)
       return { kind: 'blocked', command, reason: 'menu-closed' };

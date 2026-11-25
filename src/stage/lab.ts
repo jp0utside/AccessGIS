@@ -4,7 +4,7 @@
 import { getAnnouncer, type Announcer } from '../a11y/announcer';
 import { registerCoreCommands } from '../commands/core';
 import { CommandRegistry } from '../commands/registry';
-import { loadScenario } from '../data/load';
+import { openScenario } from '../data/load';
 import type { ScenarioData } from '../data/types';
 import { createLazySurface, type LazySurface } from '../map/lazy-surface';
 import { NullSurface, type MapSurface } from '../map/surface';
@@ -85,6 +85,12 @@ export interface LabProbe {
   focus(): { layerId: string; id: number; label: string } | null;
   mode(): string | null;
   mapState(): string;
+  /**
+   * Resolves when no command is waiting for data any more. A command whose data is not here
+   * yet runs a moment later (docs/DESIGN.md section 13.2), so a test waits for this before it
+   * reads what a key press did.
+   */
+  settled(): Promise<void>;
   /** The session recording, when the page has a recorder (the stage does). */
   recording?(): unknown;
 }
@@ -101,19 +107,33 @@ declare global {
  * after what was said last, so that it does not cut that off.
  */
 export function watchBasemap(lab: Lab, show: (text: string) => void): void {
+  let told = false;
   const tell = (state: LazySurface['basemap']): void => {
-    if (state !== 'rejected' && state !== 'unreachable') return;
+    if (told || (state !== 'rejected' && state !== 'unreachable')) return;
+    told = true;
     const text = BASEMAP_MESSAGES[state];
     show(text);
-    const said = lab.announcer.history[lab.announcer.history.length - 1]?.text ?? '';
-    lab.announcer.announce((said ? said + ' ' : '') + text);
+    const { announcer } = lab;
+    const say = (): void => {
+      const said = announcer.history[announcer.history.length - 1]?.text ?? '';
+      announcer.announce((said ? said + ' ' : '') + text);
+    };
+    // The answer about the key can come before the mode has said where it starts. Then the
+    // message waits for that, and follows it.
+    if (lab.manager.current) return say();
+    const stop = announcer.onAnnounce(() => {
+      stop();
+      queueMicrotask(say);
+    });
   };
   lab.surface.onBasemap?.(tell);
   if (lab.surface.basemap) tell(lab.surface.basemap);
 }
 
 export async function createLab(options: LabOptions): Promise<Lab> {
-  const scenario = await loadScenario(options.scenarioId);
+  // Only the scenario's manifest is read here. Everything else is loaded when a mode or a
+  // command needs it (docs/DESIGN.md section 13.2).
+  const scenario = await openScenario(options.scenarioId);
   const registry = new CommandRegistry();
   const session = new Session(scenario);
   if (options.layerId && scenario.layers.has(options.layerId)) session.setLayer(options.layerId);
@@ -208,6 +228,7 @@ export async function createLab(options: LabOptions): Promise<Lab> {
     },
     mode: () => manager.current?.id ?? null,
     mapState: () => surface.state ?? 'off',
+    settled: () => registry.settled(),
   };
 
   return {

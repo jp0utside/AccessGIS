@@ -104,7 +104,7 @@ export function registerCoreCommands(registry: CommandRegistry, session: Session
       layerId,
       layerName: def.name,
       noun: def.noun,
-      count: session.layer.features.size,
+      count: session.layer.count,
       focus: session.focusFacts(),
     };
   }
@@ -297,7 +297,7 @@ export function registerCoreCommands(registry: CommandRegistry, session: Session
         command: 'info.overview',
         layerName: def.name,
         noun: def.noun,
-        count: layer.features.size,
+        count: layer.count,
         cellCount: layer.order.cells.length,
         top: layer.salience.order.slice(0, 3).map((id) => layer.features.get(id)?.label ?? ''),
         basis: layer.salience.basis,

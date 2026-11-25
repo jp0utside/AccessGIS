@@ -495,8 +495,10 @@ test.describe('focus standard', () => {
     await page.keyboard.press('l');
     await page.keyboard.press('l');
     await page.keyboard.press('Enter');
+    // Each new layer is loaded when it is asked for. With the map on, the test server is also
+    // handing out the map's own code in many small files, so this can take a few seconds.
     await expect
-      .poll(() => mark(page, 'data-focus-mark'))
+      .poll(() => mark(page, 'data-focus-mark'), { timeout: 30_000 })
       .toMatchObject({ kind: 'area', halo: '#ffdd00', ring: '#0b0c0c', haloPx: 15, ringPx: 5 });
   });
 
@@ -585,10 +587,15 @@ test.describe('command menu', () => {
     await page.getByTestId('menu').getByRole('button', { name: 'Inside which zones' }).click();
     expect(await probe.lastSaid(page)).toMatch(/^Westlake Branch Library is inside: /);
     const log = await probe.log(page);
-    expect(log[log.length - 1]).toMatchObject({
+    // The zones were not loaded yet, so the click is logged when it was made, and its result
+    // when the data had arrived. It is one input.
+    expect(log.filter((entry) => entry.source?.input === 'pointer')).toHaveLength(1);
+    expect(log.find((entry) => entry.source?.input === 'pointer')).toMatchObject({
       command: 'menu.select',
-      source: { input: 'pointer' },
     });
+    expect(log[log.length - 1]).toMatchObject({ command: 'menu.select' });
+    expect(log[log.length - 1]!.result.kind).toBe('containedBy');
+    expect(await probe.inputCount(page)).toBe(1);
     await page.getByTestId('menu').getByRole('button', { name: 'Leave the stage' }).click();
     await expect(page).toHaveURL(/\/modes\/arrow-picker\/\?scenario=starter$/);
   });

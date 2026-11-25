@@ -1,13 +1,15 @@
 // A small static server that behaves like GitHub Pages, for checking a build before it is
 // deployed: the site sits under a sub-path, a folder is served from its index.html, a folder
 // address without the closing slash is redirected to the one with it, and an address with no
-// file gets 404.html with status 404. There is no fallback to index.html.
+// file gets 404.html with status 404. There is no fallback to index.html. Text files are sent
+// gzipped, as GitHub Pages sends them.
 //
 //   npx tsx scripts/serve-pages.ts [folder] [base] [port]     (dist, /AccessGIS/, 4174)
 
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
+import { gzipSync } from 'node:zlib';
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -22,6 +24,14 @@ const TYPES: Record<string, string> = {
   '.wasm': 'application/wasm',
 };
 
+/** Gzipped copies, made once per file. */
+const zips = new Map<string, Buffer>();
+function zipped(file: string): Buffer {
+  let body = zips.get(file);
+  if (!body) zips.set(file, (body = gzipSync(readFileSync(file))));
+  return body;
+}
+
 const root = path.resolve(process.argv[2] ?? 'dist');
 const base = '/' + (process.argv[3] ?? '/AccessGIS/').replace(/^\/+|\/+$/g, '') + '/';
 const port = Number(process.argv[4] ?? 4174);
@@ -29,11 +39,18 @@ const port = Number(process.argv[4] ?? 4174);
 createServer((request, response) => {
   const url = new URL(request.url ?? '/', 'http://localhost');
   const send = (status: number, file: string): void => {
+    const type = TYPES[path.extname(file)] ?? 'application/octet-stream';
+    // Text is sent gzipped when the browser takes it, as GitHub Pages sends it.
+    const zip =
+      !/^(font|image)\//.test(type) && /\bgzip\b/.test(String(request.headers['accept-encoding']));
+    const body = zip ? zipped(file) : readFileSync(file);
     response.writeHead(status, {
-      'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream',
+      'content-type': type,
+      'content-length': body.length,
       'cache-control': 'no-store',
+      ...(zip ? { 'content-encoding': 'gzip' } : {}),
     });
-    createReadStream(file).pipe(response);
+    response.end(body);
   };
   const notFound = (): void => {
     const page = path.join(root, '404.html');

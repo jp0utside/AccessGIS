@@ -32,6 +32,7 @@ import {
   announceCore,
   commonKeyboardBindings,
   helpFromBindings,
+  kitOf,
   menuBindings,
   renderCore,
   scanBindings,
@@ -457,6 +458,31 @@ export function createArrowPickerMode(): Mode {
       hint: 'Map of places linked by arrows. Press Enter to use the map. Escape leaves it.',
     },
     menuAccess: 'after the last arrow',
+
+    // A place is shown with its arrows, so it needs its links and the places they lead to.
+    focusNeeds: (layerId, id, c) => [
+      { layer: layerId, kind: 'neighbors', ids: [id] },
+      {
+        layer: layerId,
+        kind: 'core',
+        ids: (c.session.layerOf(layerId).neighbors.features[String(id)]?.adjacent ?? []).map(
+          (link) => link.id,
+        ),
+      },
+    ],
+    needs(what, _args, c) {
+      const layer = c.session.layerId;
+      const kit = kitOf(mode, c);
+      if (what === 'enter') return kit(layer, startFeature(c) ?? c.session.sequence().order[0]);
+      if (!ctx) return [];
+      if (what === 'arrow.go') {
+        const stop = stops()[arrowIndex];
+        return stop?.kind === 'arrow' ? kit(layer, stop.link.id) : [];
+      }
+      // Ahead of time: the places the arrows lead to, with their own arrows.
+      if (what === 'ahead') return arrows().flatMap((link) => kit(layer, link.id));
+      return [];
+    },
 
     announce(result, c) {
       const { verbosity } = c.settings.get();

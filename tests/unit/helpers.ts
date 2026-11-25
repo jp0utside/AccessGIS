@@ -6,7 +6,7 @@ import { expect, vi } from 'vitest';
 import { Announcer } from '../../src/a11y/announcer';
 import { registerCoreCommands } from '../../src/commands/core';
 import { CommandRegistry } from '../../src/commands/registry';
-import { loadScenario, type ReadJSON } from '../../src/data/load';
+import { loadScenario, openScenario, type ReadJSON } from '../../src/data/load';
 import type { ScenarioData } from '../../src/data/types';
 import { RecordingSurface } from '../../src/map/surface';
 import { MenuController } from '../../src/menu/menu';
@@ -15,7 +15,9 @@ import type { ListContent, Mode, ModeContext, PanelContent } from '../../src/mod
 import { Session } from '../../src/session/session';
 import { SettingsStore, type Settings } from '../../src/session/settings';
 
-export const DATA_DIR = path.resolve(process.cwd(), 'public/data');
+import { DATA_DIR, readDecoration } from '../support/data';
+
+export { DATA_DIR, readDecoration };
 
 export const readFromDisk: ReadJSON = async (relativePath) =>
   JSON.parse(await readFile(path.join(DATA_DIR, relativePath), 'utf8'));
@@ -46,6 +48,14 @@ export interface Harness {
 }
 
 export interface HarnessOptions {
+  /**
+   * Open the scenario the way a page does: only its manifest, with every other file loaded
+   * when it is needed (docs/DESIGN.md section 13.2). Without this the whole scenario is
+   * loaded first, so that every command runs at once.
+   */
+  lazy?: boolean;
+  /** How files are read, for a lazy harness: to count them, slow them down or fail them. */
+  read?: ReadJSON;
   /** The scenario to load. The starter scenario by default. */
   scenario?: string;
   /** The layer the focus moves through at the start. */
@@ -66,7 +76,9 @@ export async function makeHarness(
   settings: Partial<Settings> = {},
   options: HarnessOptions = {},
 ): Promise<Harness> {
-  const scenario = await loadTestScenario(options.scenario ?? 'starter');
+  const scenario = options.lazy
+    ? await openScenario(options.scenario ?? 'starter', options.read ?? readFromDisk)
+    : await loadTestScenario(options.scenario ?? 'starter');
   const host = document.createElement('div');
   document.body.append(host);
   const registry = new CommandRegistry();

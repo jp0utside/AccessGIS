@@ -29,6 +29,7 @@ import {
   announceCore,
   commonKeyboardBindings,
   helpFromBindings,
+  kitOf,
   levelKicker,
   menuBindings,
   renderCore,
@@ -353,6 +354,19 @@ export function createReadingOrderMode(): Mode {
       hint: 'Map of places, read in rows. Press Enter to use the map. Escape leaves it.',
     },
     menuAccess: 'Select on a place',
+
+    // Moving between cells reads the layer's order only. A place needs its own facts, and
+    // going into a cell needs the first place of that cell.
+    needs(what, _args, c) {
+      const layer = c.session.layerId;
+      const kit = kitOf(mode, c);
+      if (what === 'enter') return kit(layer, startFeature(c));
+      const first = ctx ? seq().rows[cellId]?.[0]?.[0] : undefined;
+      if (what === 'cell.enter') return kit(layer, first);
+      // Ahead of time: the cell the cursor is on, so that going in does not wait.
+      if (what === 'ahead' && level === 'cells') return kit(layer, first);
+      return [];
+    },
     // Inside a cell the menu offers the way back out, which the switches then no longer need.
     menuItems: () =>
       level === 'features'
@@ -463,7 +477,7 @@ export function createReadingOrderMode(): Mode {
         verbosity === 'brief'
           ? cellText(cell, noun, verbosity)
           : 'Reading order. ' +
-              c.session.layer.features.size +
+              c.session.layer.count +
               ' ' +
               noun.many +
               ' in ' +

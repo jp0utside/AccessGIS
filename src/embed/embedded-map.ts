@@ -6,6 +6,7 @@ import type { Mode } from '../modes/types';
 import { attribution } from '../pages/attribution';
 import { h } from '../pages/dom';
 import type { Settings } from '../session/settings';
+import { enterNeeds } from '../modes/base';
 import { createLab, watchBasemap } from '../stage/lab';
 import { detailsPanel, listCard, menuCard, menuHint, menuViewOf, saidCard } from '../stage/widgets';
 
@@ -122,7 +123,12 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
         drawMenu();
       });
       document.documentElement.dataset.cursor = made.ctx.settings.get().cursor;
-      wrapper.dataset.ready = 'true';
+      // What the mode starts with is loaded now, before anyone presses Enter, so that going
+      // into the map does not have to wait. If it fails here, Enter tries again.
+      const ready = (): void => void (wrapper.dataset.ready = 'true');
+      const loading = made.ctx.session.scenario.store.ensure(() => enterNeeds(mode, made.ctx));
+      if (loading) loading.then(ready, ready);
+      else ready();
     },
     (error) => {
       console.error(error);
@@ -137,8 +143,17 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
     if (!lab || lab.manager.current) return;
     if (event.key !== 'Enter' || event.target !== host) return;
     event.preventDefault();
-    lab.manager.enter(mode);
-    wrapper.dataset.active = 'true';
+    const made = lab;
+    // The mode starts once the data it begins with is here.
+    made.manager.enterWhenReady(mode).then(
+      () => {
+        if (made.manager.current) wrapper.dataset.active = 'true';
+      },
+      (error) => {
+        console.error(error);
+        made.announcer.announce('The map data could not be loaded.');
+      },
+    );
   });
 
   // Escape in the menu card (reached with a pointer or Tab) closes one thing, as on the map.
@@ -148,10 +163,12 @@ export function embeddedMap(options: EmbeddedMapOptions): HTMLElement {
     const step = lab.ctx.menu.escapeStep();
     if (!step) return;
     event.preventDefault();
-    lab.ctx.registry.run(step.command, step.args, {
-      profile: lab.ctx.settings.get().profile,
-      input: 'Escape',
-    });
+    lab.ctx.registry.run(
+      step.command,
+      step.args,
+      { profile: lab.ctx.settings.get().profile, input: 'Escape' },
+      { urgent: true },
+    );
     if (!lab.ctx.menu.isOpen) host.focus();
   });
 

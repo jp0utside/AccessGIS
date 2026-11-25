@@ -1098,3 +1098,10 @@ html[data-cursor='large'] .list-body li.is-scanned {
   border-radius: var(--radius-button);
   background: var(--paper);
 }
+
+/* Shown while the lines of a large layer are still arriving. */
+.list-loading {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--ink-quiet);
+}

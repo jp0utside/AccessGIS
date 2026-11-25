@@ -39,9 +39,38 @@ export class Session {
     return layer;
   }
 
+  /**
+   * True when the layer has this feature. It is answered from the layer's order, which lists
+   * every feature, so it is right for a feature whose own facts have not loaded yet.
+   */
   has(id: FeatureId, layerId = this.layerId): boolean {
+    return this.scenario.layers.get(layerId)?.order.features[String(id)] !== undefined;
+  }
+
+  /** True when a feature's own facts (name, place, attributes) have loaded. */
+  isLoaded(id: FeatureId, layerId = this.layerId): boolean {
     return this.scenario.layers.get(layerId)?.features.has(id) ?? false;
   }
+
+  /**
+   * The city a feature is in, or failing that its district: the name a list groups it under.
+   * A split layer has this for every feature in its order file; the others in context.json.
+   */
+  zoneName(id: FeatureId, layerId = this.layerId): string | null {
+    const layer = this.layerOf(layerId);
+    const zones = layer.order.zones;
+    if (zones) {
+      let at = this.zoneIndex.get(layer.order);
+      if (!at || at.size !== layer.order.order.length) {
+        at = new Map(layer.order.order.map((featureId, i) => [featureId, zones.of[i] ?? -1]));
+        this.zoneIndex.set(layer.order, at);
+      }
+      return zones.names[at.get(id) ?? -1] ?? null;
+    }
+    const context = layer.context.features[String(id)];
+    return context?.city?.name ?? context?.district?.name ?? null;
+  }
+  private readonly zoneIndex = new WeakMap<object, Map<FeatureId, number>>();
 
   /** The current order of a layer: its cells, rows and steps. */
   sequence(layerId = this.layerId): OrderSequence {
@@ -74,7 +103,9 @@ export class Session {
   facts(id: FeatureId, layerId = this.layerId): FeatureFacts {
     const layer = this.layerOf(layerId);
     const entry = layer.features.get(id);
-    if (!entry) throw new Error('Feature ' + id + ' not in ' + layerId);
+    // Not loaded is a mistake in what the command said it needs (src/data/needs.ts).
+    if (!entry)
+      throw new Error('Feature ' + id + ' of ' + layerId + ' is not loaded, or not there');
     return {
       layerId,
       id,
@@ -108,6 +139,14 @@ export class Session {
 
   popHistory(): FeatureRef | null {
     return this.history.pop() ?? null;
+  }
+
+  /** Where focus.back would go: the last place of this layer in the history. */
+  peekHistory(): FeatureRef | null {
+    for (let i = this.history.length - 1; i >= 0; i--) {
+      if (this.history[i]!.layerId === this.layerId) return this.history[i]!;
+    }
+    return null;
   }
 
   setLayer(id: string): void {
