@@ -16,7 +16,13 @@ export default defineConfig({
     baseURL: `http://localhost:${PORT}${DEPLOY_BASE}`,
     trace: 'retain-on-failure',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    // A test session in the other two engines testers will use (docs/TESTING.md). The other
+    // files measure loading with Chromium's own tools, so they stay with Chromium.
+    { name: 'firefox', use: { ...devices['Desktop Firefox'] }, testMatch: /session\.spec\.ts/ },
+    { name: 'webkit', use: { ...devices['Desktop Safari'] }, testMatch: /session\.spec\.ts/ },
+  ],
   webServer: {
     command: `BASE_PATH=${DEPLOY_BASE} npm run build && npx tsx scripts/serve-pages.ts dist ${DEPLOY_BASE} ${PORT}`,
     url: `http://localhost:${PORT}${DEPLOY_BASE}`,
