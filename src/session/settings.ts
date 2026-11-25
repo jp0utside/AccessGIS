@@ -56,6 +56,29 @@ export const PATTERN_COMMAND_LABELS: Record<PatternCommand, string> = {
   'mode.help': 'Help',
 };
 
+/**
+ * (M4) Which input a multi-press pattern is made on. "any": every input, as before, so every
+ * input waits for the window. "switch1" or "switch2": only that switch, which is the Space
+ * key or the Enter key in every input profile; the other inputs then act at once.
+ */
+export const PATTERN_INPUTS = ['any', 'switch1', 'switch2'] as const;
+export type PatternInput = (typeof PATTERN_INPUTS)[number];
+export const PATTERN_INPUT_LABELS: Record<PatternInput, string> = {
+  any: 'Every input',
+  switch1: 'Space (switch 1) only',
+  switch2: 'Enter (switch 2) only',
+};
+/** The key of a named input, as a key event names it. */
+export const PATTERN_INPUT_KEYS: Record<Exclude<PatternInput, 'any'>, string> = {
+  switch1: ' ',
+  switch2: 'Enter',
+};
+
+/** True when a multi-press pattern can be made with this key under these settings. */
+export function patternApplies(settings: Pick<Settings, 'multiInput'>, key: string): boolean {
+  return settings.multiInput === 'any' || PATTERN_INPUT_KEYS[settings.multiInput] === key;
+}
+
 export interface Settings {
   profile: InputProfileId;
   verbosity: Verbosity;
@@ -93,6 +116,8 @@ export interface Settings {
   multiCount: number;
   multiWindowMs: number;
   multiCommand: PatternCommand;
+  /** (M4) The input the multi-press pattern is made on. Only that input waits for the window. */
+  multiInput: PatternInput;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -116,6 +141,7 @@ export const DEFAULT_SETTINGS: Settings = {
   multiCount: 0,
   multiWindowMs: 1000,
   multiCommand: 'menu.open',
+  multiInput: 'any',
 };
 
 /** The suggested long hold: one second opens the menu, which also gives a way out. */
@@ -171,6 +197,7 @@ export function sanitizeSettings(input: Partial<Record<keyof Settings, unknown>>
     multiCount,
     multiWindowMs: Math.round(num('multiWindowMs', d.multiWindowMs)),
     multiCommand: oneOf(input.multiCommand, PATTERN_COMMANDS, d.multiCommand),
+    multiInput: oneOf(input.multiInput, PATTERN_INPUTS, d.multiInput),
   };
 }
 
@@ -223,6 +250,7 @@ const PARAMS: Record<keyof Settings, string> = {
   multiCount: 'presses',
   multiWindowMs: 'presseswithin',
   multiCommand: 'pressesdo',
+  multiInput: 'presseson',
 };
 export const SETTING_PARAMS: readonly string[] = Object.values(PARAMS);
 

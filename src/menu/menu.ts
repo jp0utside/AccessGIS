@@ -27,6 +27,8 @@ import {
   ORDER_LABELS,
   PATTERN_COMMANDS,
   PATTERN_COMMAND_LABELS,
+  PATTERN_INPUTS,
+  PATTERN_INPUT_LABELS,
   VERBOSITIES,
   type Settings,
   type SettingsStore,
@@ -445,14 +447,21 @@ export class MenuController {
       apply: () => settings.set(patch),
       ...(after ? { after } : {}),
     });
-    // A multi-press pattern holds every press back until its window closes. Say so plainly.
+    // A multi-press pattern holds presses back until its window closes: every press, or the
+    // presses of the one input it is set on. Say so plainly.
     const delayNote = (): string => {
       const now = settings.get();
-      return now.multiCount >= 2
-        ? 'Each press now waits up to ' +
-            secondsText(now.multiWindowMs) +
-            ' before it acts, to see if more presses follow.'
-        : 'Presses act at once again.';
+      if (now.multiCount < 2) return 'Presses act at once again.';
+      const wait =
+        ' now waits up to ' +
+        secondsText(now.multiWindowMs) +
+        ' before it acts, to see if more presses follow.';
+      return now.multiInput === 'any'
+        ? 'Each press' + wait
+        : 'Each press of ' +
+            PATTERN_INPUT_LABELS[now.multiInput].replace(' only', '') +
+            wait +
+            ' Every other input acts at once.';
     };
     return [
       BACK,
@@ -496,9 +505,25 @@ export class MenuController {
         ),
       },
       {
+        id: 'presses-on',
+        label: 'Several presses count on',
+        value: PATTERN_INPUT_LABELS[s.multiInput],
+        act: set(
+          { multiInput: nextOption(PATTERN_INPUTS, s.multiInput) },
+          s.multiCount >= 2 ? delayNote : undefined,
+        ),
+      },
+      {
         id: 'presses-delay',
         label: 'Delay this adds to each press',
-        value: s.multiCount >= 2 ? 'Up to ' + secondsText(s.multiWindowMs) : 'None',
+        value:
+          s.multiCount < 2
+            ? 'None'
+            : 'Up to ' +
+              secondsText(s.multiWindowMs) +
+              (s.multiInput === 'any'
+                ? ''
+                : ', on ' + PATTERN_INPUT_LABELS[s.multiInput].replace(' only', '') + ' only'),
         act: {
           type: 'note',
           text: () =>

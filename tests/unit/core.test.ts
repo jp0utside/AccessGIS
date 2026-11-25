@@ -379,8 +379,10 @@ describe('input profiles', () => {
       multiCount: 3,
       multiWindowMs: 1200,
       multiCommand: 'info.describe',
+      multiInput: 'switch2',
     };
     const query = settingsToQuery(custom);
+    expect(query.get('presseson')).toBe('switch2');
     expect(new SettingsStore(settingsFromQuery(query)).get()).toEqual(custom);
     expect(settingsToQuery(DEFAULT_SETTINGS).toString()).toBe('input=keyboard&verbosity=standard');
     // Other parameters are kept, and a setting back at its default is taken out.

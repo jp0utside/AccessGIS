@@ -34,7 +34,7 @@ import type { Need } from '../data/store';
 import { EXIT_INPUT, SCAN_INPUT, findBinding, inputToken, type Binding } from '../input/profiles';
 import { Scanner } from '../input/scanner';
 import { PressInterpreter } from '../input/timing';
-import type { Settings } from '../session/settings';
+import { patternApplies, type Settings } from '../session/settings';
 import type { Mode, ModeContext } from './types';
 
 /** Keyboard bindings every mode shares. The stage is an application region and lists them. */
@@ -639,7 +639,8 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
     }
     if (!isBound(token)) return;
     event.preventDefault();
-    presses.down(token, event.repeat);
+    // A multi-press pattern can be set on one input. The others then act at once.
+    presses.down(token, event.repeat, patternApplies(settings.get(), event.key));
   };
   const onKeyUp = (event: KeyboardEvent): void => {
     const token = inputToken(event, settings.get().profile);
