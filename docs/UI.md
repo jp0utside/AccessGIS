@@ -50,6 +50,10 @@ The chosen look for the lab, from the design canvas "AccessGIS interface options
 
 **Test session card (Milestone 3).** A card at the end of the stage's side column: "Record this session" (a button with `aria-pressed`, tint fill while on), the task list, the question in Lexend 600, Start and Give up, a note field, and the save buttons with the summary in a read-only text area. Unavailable buttons are dashed and quiet. Not designed on the canvas; built from the existing tokens.
 
+**Filter card and "Find by name" (Milestone 4).** The first two cards of the stage's side column. The filter card has small caps "FILTER", the filter in Lexend 600 ("in Woodside, 108 of 5,673 wells.") and a "Clear the filter" button; with no filter the card is dashed and the button is dashed and quiet. The find card has a label in Space Grotesk 700, a field (S3 when focused), and under it the list of results as a bordered box, where the picked result wears S1. Not designed on the canvas; built from the existing tokens.
+
+**Basemap key form (Milestone 4).** A plain form in the page frame: label, field, a quiet line saying where the key is kept, two buttons, and a line for messages. It is a stopgap and is not styled beyond the tokens.
+
 ## Focus and scan highlight (one standard everywhere)
 
 Follows the GOV.UK and NHS.UK approach: yellow and black together, so it shows on light and dark ground, at least 3 px thick (meets WCAG 1.4.11 and 2.4.13). Keyboard focus and the switch scan cursor look the same.

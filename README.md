@@ -15,13 +15,15 @@ Four modes, each with an explainer page, a full-screen test stage and an example
 
 Reading order and the arrow picker can also go up to the zone a place is in and into a zone (district, city, library).
 
-Three input profiles (keyboard, two switches, one switch with auto-scan), press timing settings, a command menu that every profile can reach, and settings profiles that can be saved and shared as a link. Escape closes the menu if it is open, and leaves the map if it is not.
+Every mode can be narrowed with a **filter**, chosen from lists in the command menu, so it works with one switch: by an attribute value ("type Domestic"), by a zone ("in Pacifica") or by distance from the place in focus. The stage always shows the filter that is on. With a keyboard, **find by name** jumps to a place: press Slash on the map, type part of the name, press Enter.
+
+Three input profiles (keyboard, two switches, one switch with auto-scan), press timing settings (a press pattern can be set on every input or on one), a command menu that every profile can reach, and settings profiles that can be saved and shared as a link. Escape closes the menu if it is open, and leaves the map if it is not.
 
 Three scenarios:
 
 | Scenario | Layers | For |
 | --- | --- | --- |
-| `starter` | Libraries, Caltrain stations, zip code points and areas, cities, supervisor districts | Everyday tasks; six of the seven benchmark tasks |
+| `starter` | Libraries, Caltrain stations, zip code points and areas, cities, supervisor districts | Everyday tasks; six of the nine benchmark tasks |
 | `nested` | Census tracts and block groups | Zones inside zones |
 | `wells` | 5,673 wells, with cities and districts | A layer over the service's limit of 2,000 features a request |
 
@@ -29,8 +31,8 @@ Open a mode with another scenario from the list at the bottom of its explainer p
 
 ## Measuring and testing
 
-- `docs/benchmark.md` has the best case for every benchmark task, mode, order and input profile: presses, scan steps, and time with one switch. It is generated; do not edit it.
-- `docs/TESTING.md` is a script for a test session with a screen reader or switches. Every stage has a "Test session" card that records the session, runs the benchmark tasks and saves the result as a file. Nothing leaves the browser.
+- `docs/benchmark.md` has the best case for every benchmark task, mode, order and input profile: presses, scan steps, and time with one switch. It also has the same tasks with zone moves allowed, and the wells task done with a filter and with find by name. It is generated; do not edit it.
+- `docs/TESTING.md` is a script for a test session with a screen reader or switches, on the hosted lab. Every stage has a "Test session" card that records the session, runs the benchmark tasks and saves the result as a file, which the tester sends by email. Nothing is uploaded.
 
 ## Using the hosted lab
 
@@ -79,6 +81,7 @@ There is no key in the code or in any local file. Enter one in the form the site
 | `npm run build` | Type-check, build, and check the build output for anything shaped like a key |
 | `npm run snapshot` | Re-download the layer snapshots from the county services (`npx tsx scripts/snapshot.ts <layer-id>` for one layer) |
 | `npm run decorate` | Rebuild the decoration files from the snapshots (`npx tsx scripts/decorate.ts <scenario-id>` for one scenario) |
+| `npm run test:deployed -- loading --workers=1` | Print what each stage loads before its first announcement, and how long that takes |
 | `LIVE=1 npx playwright test tests/e2e/wells.spec.ts -g "real service"` | Ask the real county service, to see the record limit. Skipped otherwise |
 
 After changing a mode, run `npm run benchmark` and commit the new table with the change.

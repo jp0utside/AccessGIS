@@ -3,8 +3,8 @@
 // that only the data the modes read is counted. Each case is measured twice: on this machine
 // as it is, and on a slowed connection that stands for a tester at home.
 //
-// The numbers are written to test-results/loading.json and printed. Set LOADING_REPORT=1 to
-// run this file alone and read them:  LOADING_REPORT=1 npm run test:deployed -- loading
+// The numbers are written to test-results/loading.json and printed. To read them, run this
+// file alone, one test at a time:  npm run test:deployed -- loading --workers=1
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
