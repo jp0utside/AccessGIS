@@ -17,6 +17,8 @@ import {
   countNoun,
   directionWord,
   distanceText,
+  filterPhrase,
+  filterText,
   joinList,
 } from '../../describe/phrases';
 import type { Binding } from '../../input/profiles';
@@ -25,6 +27,7 @@ import {
   COMMON_COMMANDS,
   announceCore,
   commonKeyboardBindings,
+  filterNote,
   helpFromBindings,
   kitOf,
   menuBindings,
@@ -191,7 +194,12 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
         if (ctx !== c || asked !== generation) return;
         const features: FeatureFacts[] = [];
         const names: string[] = [];
-        for (const f of answer.features) {
+        // With a filter on, the list holds only what passes it.
+        const filter = c.session.filter;
+        const listed = filter
+          ? answer.features.filter((f) => f.id !== null && filter.ids.has(f.id))
+          : answer.features;
+        for (const f of listed) {
           names.push(def.label(f.attributes, f.id ?? 0));
           if (f.id !== null && c.session.has(f.id, layerId)) {
             features.push(c.session.facts(f.id, layerId));
@@ -204,8 +212,9 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
         c.registry.emit({
           kind: 'regionListed',
           command: 'region.open',
-          count: answer.features.length,
+          count: listed.length,
           exceededLimit: answer.exceededLimit,
+          ...(filter ? { filter: filter.facts } : {}),
           total: answer.total ?? null,
           noun: def.noun,
           features,
@@ -281,6 +290,12 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
         surface.highlight(null);
         surface.region(result.bbox);
         break;
+      case 'filter':
+        // What a list holds changed, so the last list is dropped.
+        ctx!.panel.show(null);
+        surface.highlight(null);
+        clearResults();
+        break;
       case 'layerChanged':
         surface.clear();
         surface.setFocusLayer(result.layerId);
@@ -347,6 +362,26 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
           // A command that only waits for its data says nothing unless the wait goes on.
           return result.what === 'region-query' ? 'Searching.' : null;
         case 'regionListed': {
+          if (result.filter) {
+            // The service lists everything in the region; what is said is what passes.
+            const passing = result.noun.many + ' ' + filterPhrase(result.filter);
+            if (result.count === 0) return 'No ' + passing + ' here.';
+            const spoken = result.names.slice(0, NAMES_SPOKEN);
+            const more = result.names.length - spoken.length;
+            return (
+              numberText(result.count) +
+              ' ' +
+              (result.count === 1 ? result.noun.one : result.noun.many) +
+              ' ' +
+              filterPhrase(result.filter) +
+              ': ' +
+              joinList(more > 0 ? [...spoken, numberText(more) + ' more'] : spoken) +
+              '.' +
+              (result.exceededLimit
+                ? ' The service cut its list short, so some may be missing. Make the region smaller.'
+                : '')
+            );
+          }
           if (result.count === 0) return 'No ' + result.noun.many + ' here.';
           const spoken = result.names.slice(0, NAMES_SPOKEN);
           const more = result.names.length - spoken.length;
@@ -391,6 +426,8 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
             : result.label + '. ' + result.index + ' of ' + result.total + '.';
         case 'layerChanged':
           return (announceCore(result, c, mode) ?? '') + ' Region back in the middle.';
+        case 'filter':
+          return filterText(result) + ' List what is inside the region to hear them.';
         case 'blocked':
           if (result.reason === 'empty') return 'No results yet. List what is inside first.';
           return announceCore(result, c, mode);
@@ -421,6 +458,7 @@ export function createFocusRegionMode(options: FocusRegionOptions = {}): Mode {
         verbosity === 'brief'
           ? 'Focus region.'
           : 'Focus region. ' +
+              filterNote(c) +
               size +
               (profile === 'keyboard'
                 ? ' Arrow keys move it. Enter lists the ' + noun.many + ' inside.'

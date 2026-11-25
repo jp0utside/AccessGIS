@@ -8,6 +8,9 @@ import { registerCoreCommands } from '../../src/commands/core';
 import { CommandRegistry } from '../../src/commands/registry';
 import { loadScenario, openScenario, type ReadJSON } from '../../src/data/load';
 import type { ScenarioData } from '../../src/data/types';
+import { setUpFilterMenu } from '../../src/filter/filter-menu';
+import { FindController } from '../../src/find/find';
+import { layerDef } from '../../src/data/catalog';
 import { RecordingSurface } from '../../src/map/surface';
 import { MenuController } from '../../src/menu/menu';
 import { ModeManager } from '../../src/modes/manager';
@@ -36,6 +39,8 @@ export interface Harness {
   /** What the list beside the map was last asked to show (the list mode). */
   list: { content: ListContent | null; current: number | null; view: string | null };
   manager: ModeManager;
+  /** Find by name, as the stage sets it up: the Slash key (`find.open`) "moves to the field". */
+  find: FindController;
   host: HTMLElement;
   left: Mode[];
   /** Press a key on the host, as the current input profile would see it. */
@@ -110,8 +115,20 @@ export async function makeHarness(
   };
   const left: Mode[] = [];
   const manager = new ModeManager(ctx, { onLeave: (m) => left.push(m) });
+  setUpFilterMenu(menu, session);
+  const find = new FindController({ session, registry, profile: () => store.get().profile });
+  const removeFind = registry.register('find.open', () => {
+    find.reset();
+    return {
+      kind: 'find',
+      command: 'find.open',
+      noun: layerDef(session.layerId).noun,
+      count: find.searchable,
+    };
+  });
   return {
     ctx,
+    find,
     surface,
     panel,
     list,
@@ -131,6 +148,7 @@ export async function makeHarness(
     dispose() {
       manager.exit();
       removeCore();
+      removeFind();
       announcer.destroy();
       host.remove();
     },

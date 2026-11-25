@@ -28,6 +28,9 @@ import {
   ORDER_KINDS,
   type CellAroundPart,
   type CellNeighborsPart,
+  type FiltersFile,
+  type NamesFile,
+  type NearFile,
   type CellPart,
   type ManifestLayer,
   type ScenarioManifest,
@@ -48,7 +51,9 @@ import type {
 import {
   AROUND_COUNT,
   buildContext,
+  buildFilters,
   buildHierarchy,
+  buildNear,
   buildIndex,
   buildOrder,
   buildSalience,
@@ -99,6 +104,8 @@ interface Built {
   context: ContextFile;
   salience: SalienceFile;
   around: AroundFile;
+  filters: FiltersFile;
+  near: NearFile;
   links: { via: string }[][];
   bridges: number;
   ms: number;
@@ -162,10 +169,17 @@ async function writeSplit(b: Built, hierarchy: HierarchyFile): Promise<[string, 
       cell: cell.id,
       features: pick(b.around.features, ids),
     };
+    const near: NearFile = {
+      layer: order.layer,
+      cell: cell.id,
+      radiiM: b.near.radiiM,
+      features: pick(b.near.features, ids),
+    };
     for (const [kind, value] of [
       ['core', core],
       ['neighbors', neighbors],
       ['around', around],
+      ['near', near],
     ] as const) {
       const name = CELL_FILES[kind](cell.id);
       sizes.push([name, await writeJSON(dir, name, value)]);
@@ -193,6 +207,13 @@ async function writeSplit(b: Built, hierarchy: HierarchyFile): Promise<[string, 
   };
   sizes.push(['order.json', await writeJSON(dir, 'order.json', skeleton)]);
   sizes.push(['salience.json', await writeJSON(dir, 'salience.json', b.salience)]);
+  sizes.push(['filters.json', await writeJSON(dir, 'filters.json', b.filters)]);
+  // Every name, for find by name: the labels are otherwise spread over the cell parts.
+  const labels: NamesFile = {
+    layer: order.layer,
+    names: b.index.features.map((f) => [f.id, f.label]),
+  };
+  sizes.push(['names.json', await writeJSON(dir, 'names.json', labels)]);
   return sizes;
 }
 
@@ -322,8 +343,42 @@ async function main(): Promise<void> {
         for (const [fid, list] of Object.entries(nearest)) around.features[fid]![other.id] = list;
       }
 
+      // What a filter can narrow the layer by, and who is near whom (section 13.3).
+      // A layer can be narrowed to a zone of a layer above it: one it is a child of in the
+      // scenario's hierarchy, directly or further up, or the city and district layers.
+      const above = new Set<string>();
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const [parent, child] of scenario.hierarchy) {
+          if ((child === l.id || above.has(child)) && !above.has(parent)) {
+            above.add(parent);
+            grew = true;
+          }
+        }
+      }
+      const zoneIds = [...zones.keys()].filter(
+        (zoneId) => above.has(zoneId) || (layerDef(zoneId).zoneRole && def.geometry === 'point'),
+      );
+      const zoneLabels = new Map(
+        zoneIds.map((zoneId) => [
+          zoneId,
+          new Map(loaded.get(zoneId)!.index.map((f) => [f.id, f.label])),
+        ]),
+      );
+      const filters: FiltersFile = {
+        ...base,
+        ...buildFilters(def, l.index, containment.features, zoneLabels),
+      };
+      const near: NearFile = {
+        ...base,
+        radiiM: filters.radiiM,
+        features: buildNear(l.index, filters.radiiM),
+      };
+
       built.set(l.id, {
         dir,
+        filters,
+        near,
         index,
         neighbors,
         order,
@@ -374,6 +429,8 @@ async function main(): Promise<void> {
             ['context.json', await writeJSON(b.dir, 'context.json', b.context)],
             ['salience.json', await writeJSON(b.dir, 'salience.json', b.salience)],
             ['hierarchy.json', await writeJSON(b.dir, 'hierarchy.json', hierarchy)],
+            ['filters.json', await writeJSON(b.dir, 'filters.json', b.filters)],
+            ['near.json', await writeJSON(b.dir, 'near.json', b.near)],
           ] satisfies [string, number][]);
 
       const box = b.order.bbox;

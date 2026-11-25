@@ -10,6 +10,7 @@ import type { FeatureId, LonLat } from '../data/types';
 import {
   capitalize,
   countNoun,
+  filterText,
   joinList,
   listItemText,
   listViewText,
@@ -27,6 +28,7 @@ import {
   COMMON_COMMANDS,
   announceCore,
   commonKeyboardBindings,
+  filterNote,
   helpFromBindings,
   kitOf,
   menuBindings,
@@ -129,8 +131,10 @@ export function createListMode(): Mode {
     const index = lines.get(id)?.index;
     if (index === undefined || !session.isLoaded(id)) return null;
     const previous = index > 0 ? order[index - 1] : undefined;
-    // The step from the item before, computed in the build step for this order.
-    const hop = previous === undefined ? null : (seq().next[String(previous)] ?? null);
+    // The step from the item before, computed in the build step for this order. With a
+    // filter on, the item before may not be the one the step was measured from: then the
+    // line says no distance.
+    const hop = previous === undefined ? null : session.hop(previous, id, true);
     if (previous !== undefined && !hop && !session.isLoaded(previous)) return null;
     return listItemText(
       session.facts(id).label,
@@ -339,6 +343,14 @@ export function createListMode(): Mode {
         if (result.focus) show(result.focus);
         else list().setCurrent(null);
         break;
+      case 'filter':
+        // The same list with fewer lines, or all of them again.
+        shownAt = null;
+        build();
+        fillInTheRest();
+        if (result.focus) show(result.focus);
+        else list().setCurrent(null);
+        break;
       case 'listView':
         // The settings listener has already told the page what to show.
         break;
@@ -466,6 +478,23 @@ export function createListMode(): Mode {
           return itemText(result);
         case 'listView':
           return listViewText(result.view, result.focus?.label ?? null);
+        case 'filter':
+          if (!result.focus) return filterText(result);
+          return (
+            filterText(result) +
+            ' ' +
+            itemText({
+              kind: 'moved',
+              command: 'focus.jumpTo',
+              via: 'jump',
+              from: null,
+              to: result.focus,
+              position: {
+                index: (lines.get(result.focus.id)?.index ?? 0) + 1,
+                total: lines.size,
+              },
+            })
+          );
         case 'layerChanged': {
           const head = announceCore(result, c, mode) ?? '';
           if (!result.focus) return head;
@@ -528,6 +557,7 @@ export function createListMode(): Mode {
         verbosity === 'brief'
           ? item
           : 'List. ' +
+              filterNote(c) +
               countNoun(lines.size, noun()) +
               (groups.length > 1
                 ? ', with headers ' + LIST_GROUP_LABELS[grouping].toLowerCase()

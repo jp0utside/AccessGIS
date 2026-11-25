@@ -196,6 +196,7 @@ export const CELL_FILES = {
   core: (cell: string): string => 'cells/' + cell + '.json',
   neighbors: (cell: string): string => 'cells/' + cell + '.neighbors.json',
   around: (cell: string): string => 'cells/' + cell + '.around.json',
+  near: (cell: string): string => 'cells/' + cell + '.near.json',
 } as const;
 
 /** (M4) What the manifest says about one layer of a scenario. */
@@ -300,6 +301,51 @@ export interface HierarchyFile {
 }
 
 /**
+ * (M4) filters.json: what a filter can narrow a layer by (docs/DESIGN.md section 13.3). Every
+ * list of ids is made in the build step, so setting a filter is a lookup.
+ */
+export interface FiltersFile {
+  layer: string;
+  snapshotDate: string;
+  /** By attribute value: the values of a field, most features first, and who has each. */
+  fields: {
+    field: string;
+    label: string;
+    values: { value: string; ids: FeatureId[] }[];
+  }[];
+  /** By containing zone: for a zone layer of the scenario, the features in each zone. */
+  zones: {
+    layerId: string;
+    values: { id: FeatureId; label: string; ids: FeatureId[] }[];
+  }[];
+  /** By distance from a feature: the distances near.json was built for, in meters. */
+  radiiM: number[];
+}
+
+/**
+ * (M4) near.json, or `<cell>.near.json` in a split layer: for each feature, the features
+ * within the largest radius, nearest first, and how many of them are within each radius.
+ */
+export interface NearEntry {
+  ids: FeatureId[];
+  /** In step with FiltersFile.radiiM: how many of `ids` are within that radius. */
+  within: number[];
+}
+export interface NearFile {
+  layer: string;
+  snapshotDate?: string;
+  cell?: string;
+  radiiM: number[];
+  features: Record<string, NearEntry>;
+}
+
+/** (M4) names.json of a split layer: every feature's id and label, for find by name. */
+export interface NamesFile {
+  layer: string;
+  names: [FeatureId, string][];
+}
+
+/**
  * Everything the app holds for one layer. Since Milestone 4 the files are loaded when they
  * are needed (docs/DESIGN.md section 13.2), so each field starts empty and is filled in:
  * whole files for most layers, cell by cell for a split layer. `count` and `meta` are known
@@ -319,6 +365,12 @@ export interface LayerData {
   salience: SalienceFile;
   around: AroundFile;
   hierarchy: HierarchyFile;
+  /** (M4) What a filter can narrow the layer by. Empty until filters.json has loaded. */
+  filters: FiltersFile;
+  /** (M4) The features near each feature, for the filter by distance. */
+  near: NearFile;
+  /** (M4) The label of every feature that is known so far: all of them once names are loaded. */
+  labels: Map<FeatureId, string>;
 }
 
 export interface ScenarioData {

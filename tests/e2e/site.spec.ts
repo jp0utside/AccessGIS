@@ -559,6 +559,8 @@ test.describe('command menu', () => {
       'Go up to the zone this is in',
       'Go inside this zone',
       'Change layerLibraries',
+      'FilterNone',
+      'Find by name',
       'Settings',
       'Profiles',
       'Help',
@@ -609,7 +611,7 @@ test.describe('command menu', () => {
       await page.keyboard.press('Space');
     }
     await page.keyboard.press('Enter');
-    for (let i = 0; i < 12 && (await probe.lastSaid(page)) !== 'Leave the stage.'; i++) {
+    for (let i = 0; i < 16 && (await probe.lastSaid(page)) !== 'Leave the stage.'; i++) {
       await page.keyboard.press('Space');
     }
     await expect(scanned(page)).toHaveText('Leave the stage');

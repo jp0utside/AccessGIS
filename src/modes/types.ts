@@ -112,7 +112,10 @@ export interface ModeContext {
 /** The feature a mode was asked to start at, when it is in the session's layer. */
 export function startFeature(ctx: ModeContext): FeatureId | null {
   const id = ctx.start;
-  return id !== undefined && id !== null && ctx.session.has(id) ? id : null;
+  // With a filter on, a place that does not pass it is not a place to start at.
+  return id !== undefined && id !== null && ctx.session.has(id) && ctx.session.passes(id)
+    ? id
+    : null;
 }
 
 /** How a mode behaves inside an embedded map on a page (AGENTS.md, architecture rule 6). */

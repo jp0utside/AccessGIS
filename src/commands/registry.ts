@@ -181,7 +181,9 @@ export class CommandRegistry {
     let count = 0;
     for (const e of this.entries) {
       if (e.source === null || e.source.auto) continue;
-      count += e.source.pattern === 'multi-press' ? (e.source.presses ?? 1) : 1;
+      // A result chosen in "Find by name" took every key typed in the field.
+      const several = e.source.pattern === 'multi-press' || e.source.input === 'find';
+      count += several ? (e.source.presses ?? 1) : 1;
     }
     return count;
   }

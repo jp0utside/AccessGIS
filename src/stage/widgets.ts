@@ -296,3 +296,35 @@ export function menuHint(settings: Settings, mode: Mode | null): string {
   if (settings.profile === 'keyboard') return 'press M';
   return mode?.menuAccess ?? '';
 }
+
+/**
+ * The filter that is on, always in sight on the stage, with the way to take it off
+ * (docs/DESIGN.md section 13.3). "Clear the filter" is the same command the menu runs.
+ */
+export function filterCard(onClear: () => void): {
+  card: HTMLElement;
+  render(text: string | null): void;
+} {
+  const state = h('p', { class: 'filter-state', 'data-testid': 'filter-state' });
+  const clear = h(
+    'button',
+    { type: 'button', class: 'button small', 'data-testid': 'filter-clear' },
+    'Clear the filter',
+  );
+  clear.addEventListener('click', onClear);
+  const card = h(
+    'section',
+    { class: 'card filter-card', 'aria-label': 'Filter', 'data-testid': 'filter' },
+    h('span', { class: 'smallcaps quiet' }, 'Filter'),
+    state,
+    clear,
+  );
+  return {
+    card,
+    render(text) {
+      state.textContent = text ?? 'None. Set one from the command menu.';
+      card.dataset.on = String(text !== null);
+      clear.disabled = text === null;
+    },
+  };
+}

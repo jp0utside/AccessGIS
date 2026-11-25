@@ -13,8 +13,9 @@ import type {
   MenuItemFacts,
 } from '../commands/types';
 import { layerDef } from '../data/catalog';
+import type { Need } from '../data/store';
 import { ORDER_KINDS } from '../data/types';
-import { capitalize, secondsText } from '../describe/phrases';
+import { capitalize, filterPhrase, secondsText } from '../describe/phrases';
 import { PROFILES } from '../input/profiles';
 import { timingIsOn } from '../input/timing';
 import type { Session } from '../session/session';
@@ -61,6 +62,11 @@ export interface MenuPage {
   items(): MenuItemDef[];
   /** The current value, when the page is listed as a row of another page. */
   value?(): string;
+  /**
+   * (M4) Data the page lists, which is loaded before the page opens (docs/DESIGN.md section
+   * 13.2). The filter pages list values from filters.json.
+   */
+  needs?(): Need[];
 }
 
 export interface MenuDeps {
@@ -120,6 +126,8 @@ export class MenuController {
   private readonly trail: { page: string; index: number }[] = [];
   private readonly listeners = new Set<() => void>();
   private readonly extraPages = new Map<string, MenuPage>();
+  /** Pages that are made when they are asked for: one per list of filter values, say. */
+  private readonly pageMakers: ((id: string) => MenuPage | null)[] = [];
   private hooks: ModeMenuHooks = {};
   private sessionItems: () => MenuItemDef[] = () => [];
 
@@ -148,6 +156,28 @@ export class MenuController {
   /** Add a page, and optionally a main-page item that opens it. */
   addPage(id: string, page: MenuPage): void {
     this.extraPages.set(id, page);
+  }
+
+  /** Add a family of pages, made from the page's id when it is opened. */
+  addPages(make: (id: string) => MenuPage | null): void {
+    this.pageMakers.push(make);
+  }
+
+  private pageOf(id: string): MenuPage | null {
+    const fixed = this.extraPages.get(id);
+    if (fixed) return fixed;
+    for (const make of this.pageMakers) {
+      const page = make(id);
+      if (page) return page;
+    }
+    return null;
+  }
+
+  /** What the page a row opens will list, so that it can be loaded before the row is chosen. */
+  pageNeedsOf(itemId?: string): Need[] {
+    if (itemId === undefined && !this.isOpenNow) return [];
+    const act = this.find(itemId)?.act;
+    return act?.type === 'page' ? (this.pageOf(act.page)?.needs?.() ?? []) : [];
   }
 
   onChange(listener: () => void): () => void {
@@ -237,6 +267,21 @@ export class MenuController {
         pinnable: true,
         act: { type: 'page', page: 'layers' },
       },
+      // (M4) Narrow the layer. The row says the filter that is on, so it can be heard here.
+      ...(this.extraPages.has('filter') && this.hooks.exposes?.('filter.set')
+        ? [
+            {
+              id: 'filter',
+              label: 'Filter',
+              value: session.filter ? capitalize(filterPhrase(session.filter.facts)) : 'None',
+              pinnable: true,
+              act: { type: 'page', page: 'filter' },
+            } satisfies MenuItemDef,
+          ]
+        : []),
+      ...(this.hooks.exposes?.('find.open') && this.deps.registry.has('find.open')
+        ? [command('find', 'Find by name', 'find.open')]
+        : []),
       {
         id: 'settings',
         label: 'Settings',
@@ -540,7 +585,7 @@ export class MenuController {
           ],
         };
       default: {
-        const extra = this.extraPages.get(page);
+        const extra = this.pageOf(page);
         if (extra) return { title: extra.title, pinnedCount: 0, items: [BACK, ...extra.items()] };
         // The main page: pinned commands first, in the order they were pinned, then the rest
         // in their fixed order.
@@ -599,7 +644,7 @@ export class MenuController {
   }
 
   private goTo(page: string): void {
-    this.page = BUILT_IN_PAGES.includes(page) || this.extraPages.has(page) ? page : 'main';
+    this.page = BUILT_IN_PAGES.includes(page) || this.pageOf(page) ? page : 'main';
     this.index = 0;
   }
 

@@ -6,6 +6,7 @@ import { registerCoreCommands } from '../commands/core';
 import { CommandRegistry } from '../commands/registry';
 import { openScenario } from '../data/load';
 import type { ScenarioData } from '../data/types';
+import { setUpFilterMenu } from '../filter/filter-menu';
 import { createLazySurface, type LazySurface } from '../map/lazy-surface';
 import { NullSurface, type MapSurface } from '../map/surface';
 import { MenuController } from '../menu/menu';
@@ -157,6 +158,7 @@ export async function createLab(options: LabOptions): Promise<Lab> {
     start: options.start ?? null,
   };
   const manager = new ModeManager(ctx, { onLeave: options.onLeave });
+  setUpFilterMenu(menu, session);
 
   // The basemap key: a row of the Settings page that opens a page of its own. The key itself
   // is typed on the key page, because a menu cannot take text.

@@ -24,6 +24,8 @@ export const CORE_COMMANDS = [
   'layer.next',
   'filter.set',
   'filter.clear',
+  // (M4) Move to the "Find by name" field of the page.
+  'find.open',
   'mode.help',
   'mode.settings',
   'mode.exit',
@@ -70,7 +72,33 @@ export type CommandId = CoreCommandId | ExtensionCommandId;
 
 export type DescribeLevel = 'short' | 'standard' | 'full';
 
+/**
+ * (M4) What a filter narrows the focus layer to (docs/DESIGN.md section 13.3): features with
+ * one value of an attribute, features in one zone, or features near one feature.
+ */
+export type FilterSpec =
+  | { kind: 'attribute'; field: string; value: string }
+  | { kind: 'zone'; layerId: string; id: FeatureId }
+  | { kind: 'near'; id: FeatureId; radiusM: number };
+
+/** A filter as it is said: the facts its words are made of. */
+export type FilterFacts =
+  | { kind: 'attribute'; label: string; value: string }
+  | { kind: 'zone'; name: string }
+  | { kind: 'near'; radiusM: number; name: string };
+
+/** The filter that is on, with how many features pass it. */
+export interface FilterState {
+  spec: FilterSpec;
+  facts: FilterFacts;
+  count: number;
+  total: number;
+  noun: Noun;
+}
+
 export interface CommandArgs {
+  /** filter.set: what to narrow the layer to. */
+  filter?: FilterSpec;
   direction?: Direction8;
   level?: DescribeLevel;
   id?: FeatureId;
@@ -164,6 +192,9 @@ export type BlockedReason =
   // (M4) A file the command reads could not be loaded.
   | 'load-failed'
   | 'bad-arguments'
+  // (M4) filter.clear with no filter on, and a filter that nothing passes.
+  | 'no-filter'
+  | 'filter-empty'
   | 'menu-closed'
   | 'not-scanning'
   | 'cannot-pin'
@@ -226,6 +257,8 @@ export type CommandResult =
       inside: { layerId: string; noun: Noun; count: number }[];
       /** focus.child only: what else is inside the zone that was left, in other layers. */
       also: { layerId: string; noun: Noun; count: number }[];
+      /** (M4) True when a filter was on: it belonged to the layer that was left. */
+      filterCleared?: boolean;
       /** How many ways lead on from the new place (arrows in the arrow picker). */
       choices?: number;
     })
@@ -243,6 +276,8 @@ export type CommandResult =
       cellCount: number;
       top: string[];
       basis: 'population' | 'area' | 'distance-from-center';
+      /** (M4) The filter that is on, so that it can be heard on request. */
+      filter?: FilterState;
     })
   | (Base & {
       kind: 'layerChanged';
@@ -251,6 +286,24 @@ export type CommandResult =
       noun: Noun;
       count: number;
       focus: FeatureFacts | null;
+      /** (M4) True when a filter was on: a filter belongs to one layer, so it is gone. */
+      filterCleared?: boolean;
+    })
+  | (Base & {
+      // (M4) filter.set and filter.clear: the features every mode moves through changed.
+      kind: 'filter';
+      action: 'set' | 'cleared';
+      /** The filter that is on now, or the one that was taken off. */
+      filter: FilterState;
+      /** Where the focus is now. It moved when the place it was on does not pass the filter. */
+      focus: FeatureFacts | null;
+      moved: boolean;
+    })
+  | (Base & {
+      // (M4) find.open: the "Find by name" field has the focus.
+      kind: 'find';
+      noun: Noun;
+      count: number;
     })
   | (Base & {
       kind: 'view';
@@ -313,6 +366,8 @@ export type CommandResult =
       features: FeatureFacts[];
       /** Names from the live response, in service order. */
       names: string[];
+      /** (M4) Set when a filter is on: the list holds only what passes it. */
+      filter?: FilterFacts;
     })
   | (Base & { kind: 'scanItem'; label: string; index: number; total: number })
   | (Base & {
@@ -348,11 +403,17 @@ export type InputProfileId = 'keyboard' | 'switch2' | 'switch1';
 /** Which input caused a command, for counting inputs per task. */
 export interface InputSource {
   profile: InputProfileId;
-  /** The input token: a key name, "switch1", "switch2", "pointer", or "scan" for a scan tick. */
+  /**
+   * The input token: a key name, "switch1", "switch2", "pointer", "scan" for a scan tick, or
+   * (M4) "find" for a result chosen in the "Find by name" field.
+   */
   input: string;
   /** Set when a press pattern, not a plain press, ran the command. */
   pattern?: 'long-hold' | 'multi-press';
-  /** For a multi-press pattern: how many presses made it up. */
+  /**
+   * For a multi-press pattern: how many presses made it up. For "find": how many keys were
+   * pressed in the field, the one that chose the result included.
+   */
   presses?: number;
   /** True for the auto-scan timer: the command ran with no physical input. */
   auto?: boolean;

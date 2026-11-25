@@ -1105,3 +1105,52 @@ html[data-cursor='large'] .list-body li.is-scanned {
   font-size: 0.9rem;
   color: var(--ink-quiet);
 }
+
+/* Filter and find on the stage (docs/DESIGN.md section 13.3). */
+.filter-card,
+.find-card {
+  display: grid;
+  gap: 6px;
+  font-size: 15px;
+}
+.filter-card .filter-state {
+  margin: 0;
+  font-weight: 600;
+}
+.filter-card[data-on='false'] {
+  border: var(--line-inactive);
+}
+.filter-card .button {
+  justify-self: start;
+}
+.filter-card .button:disabled {
+  border: var(--line-inactive);
+  color: var(--ink-quiet);
+}
+.find-card label {
+  font-family: var(--font-display);
+  font-weight: 700;
+}
+.find-card .field {
+  width: 100%;
+  margin: 0;
+}
+.find-hint {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--ink-quiet);
+}
+.find-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: var(--line-active);
+  border-radius: var(--radius-button);
+  background: var(--paper);
+  max-height: 14rem;
+  overflow: auto;
+}
+.find-list li {
+  padding: 6px 10px;
+  cursor: pointer;
+}

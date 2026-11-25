@@ -24,6 +24,7 @@ import {
   capitalize,
   directionWord,
   distanceText,
+  filterText,
   landedText,
 } from '../describe/phrases';
 import type { Binding } from '../input/profiles';
@@ -31,6 +32,7 @@ import {
   COMMON_COMMANDS,
   announceCore,
   commonKeyboardBindings,
+  filterNote,
   helpFromBindings,
   kitOf,
   menuBindings,
@@ -106,9 +108,16 @@ export function createArrowPickerMode(): Mode {
   /** Two-step scanning: the direction whose arrows are being scrolled, or null in step 1. */
   let openGroup: ArrowGroupKey | null = null;
 
-  /** The features next to a feature, clockwise from north, from neighbors.json. */
+  /**
+   * The features next to a feature, clockwise from north, from neighbors.json. With a filter
+   * on, only the arrows that lead to a place that passes it.
+   */
   const arrowsOf = (id: number | null): AdjacentLink[] =>
-    id === null ? [] : (ctx!.session.layer.neighbors.features[String(id)]?.adjacent ?? []);
+    id === null
+      ? []
+      : (ctx!.session.layer.neighbors.features[String(id)]?.adjacent ?? []).filter((link) =>
+          ctx!.session.passes(link.id),
+        );
   const arrows = (): AdjacentLink[] => arrowsOf(ctx!.session.focusId);
 
   /**
@@ -401,6 +410,12 @@ export function createArrowPickerMode(): Mode {
         });
         break;
       }
+      case 'filter':
+        // Other arrows: only those that lead to a place that passes.
+        resetScroll();
+        if (result.focus) showLanding(result.focus, null);
+        else ctx!.panel.show(null);
+        break;
       case 'level':
         // Up or down the hierarchy: the same landing as after an arrow, on the other layer.
         resetScroll();
@@ -417,6 +432,18 @@ export function createArrowPickerMode(): Mode {
       default:
         renderCore(result, ctx!);
     }
+  };
+
+  /**
+   * With a filter on, the places that pass may not all be linked by arrows. The command menu
+   * then has the next and the previous place of the filter, so that none is out of reach.
+   */
+  const filterHint = (): string => {
+    const session = ctx!.session;
+    if (!session.filter || session.focusId === null) return '';
+    const reachable = arrows().length;
+    const others = session.filter.ids.size - 1;
+    return others > reachable ? 'The command menu has the next place in the filter.' : '';
   };
 
   const mode: Mode = {
@@ -447,6 +474,9 @@ export function createArrowPickerMode(): Mode {
       'arrow.next',
       'arrow.prev',
       'arrow.go',
+      'focus.next',
+      'focus.prev',
+      'focus.jumpTo',
       'focus.parent',
       'focus.child',
       'view.zoom',
@@ -458,6 +488,23 @@ export function createArrowPickerMode(): Mode {
       hint: 'Map of places linked by arrows. Press Enter to use the map. Escape leaves it.',
     },
     menuAccess: 'after the last arrow',
+    // With a filter on, the places that pass are also reached in the layer's order, because
+    // the arrows between them may not join them all.
+    menuItems: () =>
+      ctx?.session.filter
+        ? [
+            {
+              id: 'filter-next',
+              label: 'Next place in the filter',
+              act: { type: 'command', command: 'focus.next' },
+            },
+            {
+              id: 'filter-prev',
+              label: 'Previous place in the filter',
+              act: { type: 'command', command: 'focus.prev' },
+            },
+          ]
+        : [],
 
     // A place is shown with its arrows, so it needs its links and the places they lead to.
     focusNeeds: (layerId, id, c) => [
@@ -523,8 +570,18 @@ export function createArrowPickerMode(): Mode {
             )
           );
         }
+        case 'filter': {
+          if (!result.focus) return filterText(result);
+          const landed = landedText(
+            result.focus,
+            describeFacts(c.session, result.focus.id, 'standard'),
+            arrows().length,
+            verbosity,
+          );
+          return filterText(result) + ' ' + landed + ' ' + filterHint();
+        }
         case 'blocked':
-          if (result.reason === 'no-neighbor') return arrowCountText(0);
+          if (result.reason === 'no-neighbor') return arrowCountText(0) + ' ' + filterHint();
           if (result.reason === 'no-candidate') return 'No arrow is chosen yet.';
           return announceCore(result, c, mode);
         default:
@@ -566,7 +623,9 @@ export function createArrowPickerMode(): Mode {
         arrows().length,
         verbosity,
       );
-      c.announcer.announce(verbosity === 'brief' ? landed : 'Arrow picker. You are at ' + landed);
+      c.announcer.announce(
+        verbosity === 'brief' ? landed : 'Arrow picker. ' + filterNote(c) + 'You are at ' + landed,
+      );
     },
 
     exit() {

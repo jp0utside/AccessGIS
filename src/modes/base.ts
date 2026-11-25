@@ -16,7 +16,10 @@ import {
   blockedText,
   capitalize,
   containedByText,
+  countNoun,
   describedText,
+  filterStateText,
+  filterText,
   layerChangedText,
   levelText,
   menuText,
@@ -58,6 +61,7 @@ export function commonKeyboardBindings(options: {
     k('b', 'focus.back', 'B', 'Back to the previous place'),
     k('m', 'menu.open', 'M', 'Open the command menu'),
     k('s', 'mode.settings', 'S', 'Open the settings'),
+    k('/', 'find.open', 'Slash', 'Find a place by name'),
   ];
   if (options.zones) {
     bindings.push(
@@ -147,7 +151,17 @@ export const COMMON_COMMANDS: CommandId[] = [
   'info.overview',
   'layer.next',
   'focus.back',
+  // (M4) Narrow the layer, and find a place by its name (docs/DESIGN.md section 13.3).
+  'filter.set',
+  'filter.clear',
+  'find.open',
 ];
+
+/** "Filter: in Pacifica, 212 of 5,673 wells. " when a filter is on, for a mode's first words. */
+export function filterNote(ctx: ModeContext): string {
+  const filter = ctx.session.filterState();
+  return filter ? filterStateText(filter) + ' ' : '';
+}
 
 /** Spoken help built from the bindings: "Right arrow: next cell. Enter: open the cell." */
 export function helpFromBindings(
@@ -208,9 +222,38 @@ export function announceCore(result: CommandResult, ctx: ModeContext, mode: Mode
       return containedByText(result);
     case 'menu':
       return menuText(result, verbosity);
+    case 'filter':
+      // The filter, then where the focus is now.
+      return (
+        filterText(result) +
+        (result.focus ? ' ' + movedText(jumpTo(result.focus, ctx), verbosity) : '')
+      );
+    case 'find':
+      return (
+        'Find by name. ' +
+        capitalize(countNoun(result.count, result.noun)) +
+        ' to search. Type a name, pick a result with the arrow keys, and press Enter.'
+      );
     default:
       return null;
   }
+}
+
+/** A place as a move to it with no step: where the focus is, and its number in the order. */
+export function jumpTo(
+  to: FeatureFacts,
+  ctx: ModeContext,
+): Extract<CommandResult, { kind: 'moved' }> {
+  const ids = ctx.session.orderIds();
+  const at = ids.indexOf(to.id);
+  return {
+    kind: 'moved',
+    command: 'focus.jumpTo',
+    via: 'jump',
+    from: null,
+    to,
+    ...(at === -1 ? {} : { position: { index: at + 1, total: ids.length } }),
+  };
 }
 
 /** The two bindings of a one-switch mode: what the scan timer does and what the switch does. */
@@ -288,6 +331,12 @@ export function renderCore(result: CommandResult, ctx: ModeContext): void {
       surface.fit([result.to.bbox], { from: result.from.point, to: result.to.point });
       showFeature(ctx, result.to, levelKicker(result));
       break;
+    case 'filter':
+      surface.candidate(null);
+      surface.highlight(result.focus);
+      if (result.focus) showFeature(ctx, result.focus, 'Selected ' + result.focus.noun);
+      else ctx.panel.show(null);
+      break;
     case 'view':
       if (result.action === 'zoom' && result.dir) surface.zoom(result.dir);
       else if (result.action === 'pan' && result.direction && result.stepM)
@@ -327,6 +376,7 @@ export function needsContext(mode: Mode, ctx: ModeContext): NeedsContext {
     session: ctx.session,
     kit: kitOf(mode, ctx),
     menuCommand: (itemId) => ctx.menu.commandOf(itemId),
+    menuPageNeeds: (itemId) => ctx.menu.pageNeedsOf(itemId),
     modeNeeds: (command, args) => mode.needs?.(command, args, ctx) ?? [],
   };
 }
@@ -421,7 +471,10 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
   /** Start loading what the next steps will read, so that they do not have to wait. */
   const loadAhead = (): void => {
     store.prefetch(() => [
-      ...STEPS.filter((id) => mode.commands.includes(id)).flatMap((id) => commandNeeds(needs, id)),
+      // Only the steps the mode has a key or a switch for.
+      ...STEPS.filter((id) => mode.bindings.some((b) => b.command === id)).flatMap((id) =>
+        commandNeeds(needs, id),
+      ),
       ...(mode.needs?.('ahead', {}, ctx) ?? []),
     ]);
   };

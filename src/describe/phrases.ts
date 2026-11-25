@@ -8,6 +8,8 @@ import type {
   CommandResult,
   Fact,
   FeatureFacts,
+  FilterFacts,
+  FilterState,
   Noun,
 } from '../commands/types';
 import { DIRECTIONS, type Direction8 } from '../data/types';
@@ -336,6 +338,7 @@ const BASIS_TEXT: Record<Overview['basis'], string> = {
 
 export function overviewText(result: Overview): string {
   return (
+    (result.filter ? filterStateText(result.filter) + ' In the whole layer: ' : '') +
     capitalize(countNoun(result.count, result.noun)) +
     ' in ' +
     result.cellCount +
@@ -350,7 +353,60 @@ export function overviewText(result: Overview): string {
 type LayerChanged = Extract<CommandResult, { kind: 'layerChanged' }>;
 
 export function layerChangedText(result: LayerChanged): string {
-  return result.layerName + '. ' + capitalize(countNoun(result.count, result.noun)) + '.';
+  return (
+    (result.filterCleared ? 'Filter cleared. ' : '') +
+    result.layerName +
+    '. ' +
+    capitalize(countNoun(result.count, result.noun)) +
+    '.'
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Filters (docs/DESIGN.md section 13.3)
+// ---------------------------------------------------------------------------
+
+const numberText = (n: number): string => n.toLocaleString('en-US');
+
+/** "0.25 miles", "1 mile": a filter's distance, as it is listed. */
+export function radiusText(meters: number): string {
+  const miles = Math.round((meters / METERS_PER_MILE) * 100) / 100;
+  return miles === 1 ? '1 mile' : miles + ' miles';
+}
+
+/** "in Pacifica", "type Domestic", "within 1 mile of Well 453": a filter in a few words. */
+export function filterPhrase(facts: FilterFacts): string {
+  switch (facts.kind) {
+    case 'zone':
+      return 'in ' + facts.name;
+    case 'attribute':
+      return facts.label.toLowerCase() + ' ' + facts.value;
+    case 'near':
+      return 'within ' + radiusText(facts.radiusM) + ' of ' + facts.name;
+  }
+}
+
+/** "Filter: in Pacifica, 212 of 5,673 wells." */
+export function filterStateText(filter: FilterState): string {
+  return (
+    'Filter: ' +
+    filterPhrase(filter.facts) +
+    ', ' +
+    numberText(filter.count) +
+    ' of ' +
+    numberText(filter.total) +
+    ' ' +
+    filter.noun.many +
+    '.'
+  );
+}
+
+type Filtered = Extract<CommandResult, { kind: 'filter' }>;
+
+/** What is said when a filter is set or cleared, before the mode says where the focus is. */
+export function filterText(result: Filtered): string {
+  if (result.action === 'set') return filterStateText(result.filter);
+  return 'Filter cleared. ' + numberText(result.filter.total) + ' ' + result.filter.noun.many + '.';
 }
 
 const BLOCKED_TEXT: Record<BlockedReason, string> = {
@@ -371,6 +427,8 @@ const BLOCKED_TEXT: Record<BlockedReason, string> = {
   'query-failed': 'The search did not work. Try again.',
   'load-failed': 'That could not be loaded. Check the connection and try again.',
   'bad-arguments': 'That did not work.',
+  'no-filter': 'No filter is on.',
+  'filter-empty': 'Nothing in this layer passes that filter.',
   'menu-closed': 'The menu is closed.',
   'not-scanning': 'Scanning is only used with one switch.',
   'cannot-pin': 'This item cannot be pinned.',
@@ -444,6 +502,11 @@ type Level = Extract<CommandResult, { kind: 'level' }>;
  * At the full level, what is inside is added: "Inside: 3 libraries and 1 Caltrain station."
  */
 export function levelText(result: Level, verbosity: Verbosity): string {
+  const text = levelPlaceText(result, verbosity);
+  return result.filterCleared ? 'Filter cleared. ' + text : text;
+}
+
+function levelPlaceText(result: Level, verbosity: Verbosity): string {
   const { to, position, within } = result;
   if (verbosity === 'brief') return to.label;
   const head = within

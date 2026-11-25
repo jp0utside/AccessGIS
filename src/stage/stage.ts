@@ -3,7 +3,18 @@
 // closing the command menu, if that is open).
 
 import type { InputProfileId } from '../commands/types';
-import { secondsText } from '../describe/phrases';
+import type { ActiveFilter } from '../filter/filter';
+import {
+  FILTER_PARAM,
+  filterFromParam,
+  filterNeeds,
+  filterToParam,
+  resolveFilter,
+} from '../filter/filter';
+import { FindController } from '../find/find';
+import { filterStateText, secondsText } from '../describe/phrases';
+import { layerDef } from '../data/catalog';
+import { findCard } from './find-card';
 import { PROFILES } from '../input/profiles';
 import type { Mode, ModeContext } from '../modes/types';
 import { attribution } from '../pages/attribution';
@@ -27,6 +38,7 @@ import { createLab, startFromQuery, watchBasemap } from './lab';
 import { sessionCard } from './session-card';
 import {
   detailsPanel,
+  filterCard,
   listCard,
   menuCard,
   menuHint,
@@ -128,6 +140,15 @@ export async function renderStage(
     h('button', { type: 'submit', class: 'button small' }, 'Save profile'),
   );
   const details = detailsPanel();
+  // The filter that is on is always in sight, with the way to take it off.
+  const filterBox = filterCard(() => {
+    running?.registry.run(
+      'filter.clear',
+      {},
+      { profile: running.settings.get().profile, input: 'pointer' },
+    );
+  });
+  filterBox.render(null);
   let runMenuItem: (id: string) => void = () => undefined;
   // The list mode's list sits beside the map. A click on a line is a command, like a key.
   const views = h('div', { class: 'stage-views', 'data-testid': 'stage-views' });
@@ -187,6 +208,7 @@ export async function renderStage(
       h(
         'div',
         { class: 'stage-side', 'data-testid': 'stage-side' },
+        filterBox.card,
         details.card,
         menu.card,
         summary.box,
@@ -338,6 +360,66 @@ export async function renderStage(
     scanPause.textContent = paused ? 'Resume scanning' : 'Pause scanning';
   });
 
+  // Filter and find (docs/DESIGN.md section 13.3).
+  const { session } = ctx;
+  const store = session.scenario.store;
+  /** Put a filter on from its address form, once the files it reads are here. */
+  const applyFilter = async (spec: ActiveFilter['spec'] | null): Promise<void> => {
+    if (!spec) return;
+    await store.ensure(() => [
+      { layer: session.layerId, kind: 'order' },
+      ...filterNeeds(session, spec),
+    ]);
+    const filter = resolveFilter(session, spec);
+    if (filter && filter.ids.size > 0) session.setFilter(filter);
+  };
+  const find = new FindController({
+    session,
+    registry: ctx.registry,
+    profile: () => ctx.settings.get().profile,
+  });
+  const finder = findCard({
+    find,
+    announcer,
+    enabled: mode.commands.includes('focus.jumpTo'),
+    loadNames: () => store.ensure(() => [{ layer: session.layerId, kind: 'names' }]),
+    backToMap: () => host.focus(),
+    nounMany: () => layerDef(session.layerId).noun.many,
+  });
+  filterBox.card.after(finder.card);
+  if (mode.commands.includes('focus.jumpTo')) {
+    // The Slash key on the map, and "Find by name" in the menu, move to the field.
+    ctx.registry.register('find.open', () => {
+      finder.reset();
+      finder.input.focus();
+      return {
+        kind: 'find',
+        command: 'find.open',
+        noun: layerDef(session.layerId).noun,
+        count: find.searchable,
+      };
+    });
+  }
+  /** The filter card and the page address follow the filter and the layer. */
+  const showFilter = (): void => {
+    const state = session.filterState();
+    filterBox.render(state ? filterStateText(state).replace(/^Filter: /, '') : null);
+    const next = new URLSearchParams(location.search);
+    if (session.filter) next.set(FILTER_PARAM, filterToParam(session.filter.spec));
+    else next.delete(FILTER_PARAM);
+    // A filter is of one layer, so the address names the layer when it is not the usual one.
+    if (session.layerId !== lab.scenario.defaultFocusLayer) next.set('layer', session.layerId);
+    else if (!initialTask) next.delete('layer');
+    history.replaceState(null, '', location.pathname + '?' + next.toString());
+  };
+  ctx.registry.onResult((entry) => {
+    const { kind } = entry.result;
+    if (kind !== 'filter' && kind !== 'layerChanged' && kind !== 'level') return;
+    finder.reset();
+    showFilter();
+    drawMenu();
+  });
+
   // Test sessions: recording, and the task runner (docs/DESIGN.md section 12.3).
   const recorder = new SessionRecorder(() => window.sessionStorage);
   watchStage(recorder, { registry: ctx.registry, announcer, settings: ctx.settings });
@@ -357,7 +439,11 @@ export async function renderStage(
     // A fresh mode at the task's start: the same clean state as a new page load.
     restart: async (task) => {
       manager.exit();
+      // A filter that is on stays on, so a task can start filtered.
+      const kept = session.layerId === task.layer ? (session.filter?.spec ?? null) : null;
       ctx.session.setLayer(task.layer);
+      await applyFilter(kept);
+      showFilter();
       ctx.start = task.start;
       await manager.enterWhenReady(createMode(mode.id)!);
       drawMenu();
@@ -406,7 +492,7 @@ export async function renderStage(
         ]
       : [],
   );
-  const session = sessionCard({
+  const testSession = sessionCard({
     recorder,
     runner,
     announcer,
@@ -420,7 +506,7 @@ export async function renderStage(
       history.replaceState(null, '', location.pathname + '?' + next.toString());
     },
   });
-  footer.before(session.card);
+  footer.before(testSession.card);
   if (window.__lab) window.__lab.recording = () => recorder.recording;
   // "record=on" in the address turns recording on, unless a recording is already there.
   if (params.get(RECORD_PARAM) === 'on' && recorder.state === 'off') recorder.start();
@@ -433,6 +519,9 @@ export async function renderStage(
 
   host.focus();
   try {
+    // A filter named in the address is on from the first moment.
+    await applyFilter(filterFromParam(params.get(FILTER_PARAM)));
+    showFilter();
     // The mode starts once the data it begins with is here, and no sooner than that.
     await manager.enterWhenReady(mode);
   } catch (error) {

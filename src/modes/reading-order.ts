@@ -17,6 +17,7 @@ import {
   capitalize,
   cellMoveText,
   cellText,
+  filterText,
   joinList,
   movedText,
   readingStepText,
@@ -28,6 +29,7 @@ import {
   COMMON_COMMANDS,
   announceCore,
   commonKeyboardBindings,
+  filterNote,
   helpFromBindings,
   kitOf,
   levelKicker,
@@ -137,7 +139,8 @@ export function createReadingOrderMode(): Mode {
     for (const [cell, rows] of Object.entries(seq().rows)) {
       rows.forEach((ids, row) => ids.forEach((id) => place.set(id, { cell, row })));
     }
-    if (!cellById.has(cellId)) cellId = seq().cells[0] ?? '';
+    // With a filter on, only the cells that have a place that passes are there.
+    if (!seq().cells.includes(cellId)) cellId = seq().cells[0] ?? '';
   };
 
   const cellFacts = (id = cellId): CellFacts => {
@@ -147,7 +150,8 @@ export function createReadingOrderMode(): Mode {
       id: cell.id,
       index: ids.indexOf(id) + 1,
       total: ids.length,
-      count: cell.featureIds.length,
+      // The places of the cell in the current order: with a filter on, those that pass.
+      count: (seq().rows[id] ?? []).reduce((n, row) => n + row.length, 0),
       places: cell.places,
       bbox: cell.bbox,
       viewBbox: cell.viewBbox,
@@ -295,6 +299,23 @@ export function createReadingOrderMode(): Mode {
         );
         break;
       }
+      case 'filter':
+        // Other places, and so other cells. The focus is on a place that passes, or the
+        // cursor is on a cell that has one.
+        shownAt = null;
+        sync();
+        if (result.focus) {
+          level = 'features';
+          cellId = place.get(result.focus.id)?.cell ?? cellId;
+          showCell(cellFacts(), result.focus.point);
+          surface.highlight(result.focus);
+          panelPlace(result.focus);
+        } else if (seq().cells.length) {
+          surface.highlight(null);
+          showCell(cellFacts());
+          panelCell(cellFacts());
+        }
+        break;
       case 'layerChanged':
         // A new layer has its own cells: start again at the first one.
         cellId = '';
@@ -342,6 +363,7 @@ export function createReadingOrderMode(): Mode {
       'cell.exit',
       'focus.next',
       'focus.prev',
+      'focus.jumpTo',
       'focus.parent',
       'focus.child',
       'view.zoom',
@@ -411,6 +433,12 @@ export function createReadingOrderMode(): Mode {
           const head = announceCore(result, c, mode) ?? '';
           return seq().cells.length ? head + ' ' + cellText(cellFacts(), noun, verbosity) : head;
         }
+        case 'filter':
+          if (result.focus) return announceCore(result, c, mode);
+          return (
+            filterText(result) +
+            (seq().cells.length ? ' ' + cellText(cellFacts(), noun, verbosity) : '')
+          );
         default:
           return announceCore(result, c, mode);
       }
@@ -466,7 +494,12 @@ export function createReadingOrderMode(): Mode {
         c.announcer.announce(
           verbosity === 'brief'
             ? here
-            : 'Reading order. Starting at ' + here + ' ' + cellText(at, noun, verbosity),
+            : 'Reading order. ' +
+                filterNote(c) +
+                'Starting at ' +
+                here +
+                ' ' +
+                cellText(at, noun, verbosity),
         );
         return;
       }
@@ -477,7 +510,8 @@ export function createReadingOrderMode(): Mode {
         verbosity === 'brief'
           ? cellText(cell, noun, verbosity)
           : 'Reading order. ' +
-              c.session.layer.count +
+              filterNote(c) +
+              seq().order.length +
               ' ' +
               noun.many +
               ' in ' +

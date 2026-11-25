@@ -8,6 +8,7 @@
 // the feature's hierarchy entry, and on the next round, a need for the parent itself.
 
 import type { CommandArgs, CommandId } from '../commands/types';
+import { filterNeeds, resolveFilter } from '../filter/filter';
 import type { Session } from '../session/session';
 import type { Need } from './store';
 import type { FeatureId } from './types';
@@ -20,6 +21,8 @@ export interface NeedsContext {
   kit: Kit;
   /** The command a row of the command menu would run, for `menu.select`. */
   menuCommand?(itemId: string | undefined): { command: CommandId; args: CommandArgs } | null;
+  /** What a page of the command menu lists, when a row of the menu opens that page. */
+  menuPageNeeds?(itemId: string | undefined): Need[];
   /** What the running mode's own commands need. */
   modeNeeds?(command: CommandId, args: CommandArgs): Need[];
 }
@@ -133,7 +136,29 @@ export function commandNeeds(c: NeedsContext, id: CommandId, args: CommandArgs =
       ];
     }
 
+    case 'filter.set': {
+      if (!args.filter) return own;
+      const needs = filterNeeds(session, args.filter);
+      // The focus goes to the first place that passes, when the one it is on does not.
+      const filter = resolveFilter(session, args.filter);
+      if (filter && focus !== null && !filter.ids.has(focus)) {
+        needs.push(
+          ...kit(
+            layer,
+            session.baseSequence().order.find((x) => filter.ids.has(x)),
+          ),
+        );
+      }
+      return [order, ...needs, ...own];
+    }
+
+    case 'find.open':
+      return [order, { layer, kind: 'names' }, ...own];
+
     case 'menu.select': {
+      // A row that opens a page needs what the page lists.
+      const page = c.menuPageNeeds?.(args.itemId) ?? [];
+      if (page.length) return [...page, ...own];
       // A row that runs a command needs what that command needs.
       const inner = c.menuCommand?.(args.itemId);
       return inner ? [...commandNeeds(c, inner.command, inner.args), ...own] : own;

@@ -17,6 +17,9 @@ import {
   type CellNeighborsPart,
   type CellPart,
   type ContainmentFile,
+  type FiltersFile,
+  type NamesFile,
+  type NearFile,
   type ContextFile,
   type FeatureId,
   type HierarchyFile,
@@ -45,7 +48,18 @@ export type ReadJSON = (relativePath: string) => Promise<unknown>;
  * - salience: which features to name first in an overview (always the whole layer).
  */
 export type DataKind =
-  'order' | 'core' | 'neighbors' | 'around' | 'containment' | 'hierarchy' | 'salience';
+  | 'order'
+  | 'core'
+  | 'neighbors'
+  | 'around'
+  | 'containment'
+  | 'hierarchy'
+  | 'salience'
+  // (M4, section 13.3) filters: what a filter can narrow the layer by. near: the features
+  // within set distances of a feature. names: every feature's label, for find by name.
+  | 'filters'
+  | 'near'
+  | 'names';
 
 /** Facts of one kind about some features of a layer, or about all of them when `ids` is left out. */
 export interface Need {
@@ -61,10 +75,25 @@ const WHOLE_FILES: Record<Exclude<DataKind, 'order'>, string[]> = {
   containment: ['containment.json'],
   hierarchy: ['hierarchy.json'],
   salience: ['salience.json'],
+  filters: ['filters.json'],
+  near: ['near.json'],
+  // A small layer's names are in its index. A split layer has a file of names.
+  names: ['index.json'],
+};
+
+/** Kinds that are one file for the whole layer, also when the layer is split by cell. */
+const NEVER_SPLIT: Partial<Record<DataKind, string[]>> = {
+  salience: ['salience.json'],
+  filters: ['filters.json'],
+  names: ['names.json'],
 };
 
 /** In a split layer these three kinds are in the cell's own part. */
-const CELL_PART: Record<Exclude<DataKind, 'order' | 'salience'>, keyof typeof CELL_FILES> = {
+const CELL_PART: Record<
+  Exclude<DataKind, 'order' | 'salience' | 'filters' | 'names'>,
+  keyof typeof CELL_FILES
+> = {
+  near: 'near',
   core: 'core',
   containment: 'core',
   hierarchy: 'core',
@@ -107,6 +136,9 @@ export function emptyLayer(id: string, entry: ManifestLayer, scenarioId: string)
       childLayers: entry.childLayers,
       features: {},
     },
+    filters: { ...base, fields: [], zones: [], radiiM: [] },
+    near: { ...base, radiiM: [], features: {} },
+    labels: new Map(),
   };
 }
 
@@ -120,9 +152,16 @@ export function applyFile(layer: LayerData, name: string, json: unknown): void {
       Object.assign(layer.neighbors.features, (json as CellNeighborsPart).features);
     } else if (name.endsWith('.around.json')) {
       Object.assign(layer.around.features, (json as CellAroundPart).features);
+    } else if (name.endsWith('.near.json')) {
+      const part = json as NearFile;
+      layer.near.radiiM = part.radiiM;
+      Object.assign(layer.near.features, part.features);
     } else {
       const part = json as CellPart;
-      for (const entry of part.index) layer.features.set(entry.id, entry);
+      for (const entry of part.index) {
+        layer.features.set(entry.id, entry);
+        layer.labels.set(entry.id, entry.label);
+      }
       Object.assign(layer.context.features, part.context);
       Object.assign(layer.containment.features, part.containment);
       Object.assign(layer.hierarchy.features, part.hierarchy);
@@ -153,7 +192,19 @@ export function applyFile(layer: LayerData, name: string, json: unknown): void {
       break;
     }
     case 'index.json':
-      for (const entry of (json as IndexFile).features) layer.features.set(entry.id, entry);
+      for (const entry of (json as IndexFile).features) {
+        layer.features.set(entry.id, entry);
+        layer.labels.set(entry.id, entry.label);
+      }
+      break;
+    case 'filters.json':
+      Object.assign(layer.filters, json as FiltersFile);
+      break;
+    case 'near.json':
+      Object.assign(layer.near, json as NearFile);
+      break;
+    case 'names.json':
+      for (const [id, label] of (json as NamesFile).names) layer.labels.set(id, label);
       break;
     case 'context.json':
       Object.assign(layer.context, json as ContextFile);
@@ -180,10 +231,11 @@ export function applyFile(layer: LayerData, name: string, json: unknown): void {
 
 /** Every decoration file of a layer, given its skeleton when the layer is split. */
 export function allFiles(layer: LayerData): string[] {
-  const whole = ['order.json', 'salience.json'];
+  const whole = ['order.json', 'salience.json', 'filters.json'];
   if (!layer.split) return [...whole, ...Object.values(WHOLE_FILES).flat()].filter(unique);
   return [
     ...whole,
+    'names.json',
     ...layer.order.cells.flatMap((cell) => Object.values(CELL_FILES).map((file) => file(cell.id))),
   ];
 }
@@ -265,10 +317,12 @@ export class DataStore {
     if (!layer) return [];
     const order = { layerId: need.layer, name: 'order.json' };
     if (need.kind === 'order' || !this.done.has(this.key(need.layer, 'order.json'))) return [order];
-    if (need.kind === 'salience' || !layer.split) {
+    if (!layer.split) {
       return WHOLE_FILES[need.kind].map((name) => ({ layerId: need.layer, name }));
     }
-    const file = CELL_FILES[CELL_PART[need.kind]];
+    const whole = NEVER_SPLIT[need.kind];
+    if (whole) return whole.map((name) => ({ layerId: need.layer, name }));
+    const file = CELL_FILES[CELL_PART[need.kind as keyof typeof CELL_PART]];
     const cells =
       need.ids === undefined
         ? layer.order.cells.map((cell) => cell.id)

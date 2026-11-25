@@ -98,7 +98,7 @@ describe('decoration files on disk', () => {
     }
   });
 
-  it('a large layer is split by cell: a skeleton, and three parts for every cell', () => {
+  it('a large layer is split by cell: a skeleton, and four parts for every cell', () => {
     const dir = path.join(DATA_DIR, 'wells');
     // The whole-layer files a small layer has are gone, so nothing can load them by mistake.
     for (const name of ['index.json', 'neighbors.json', 'around.json', 'context.json']) {
@@ -118,7 +118,8 @@ describe('decoration files on disk', () => {
     expect(skeleton.zones!.names).toContain('Woodside');
 
     const files = readdirSync(path.join(dir, 'cells'));
-    expect(files).toHaveLength(86 * 3);
+    // Its own facts, its neighbors, what is around it, and what is near it.
+    expect(files).toHaveLength(86 * 4);
     const seen = new Set<number>();
     for (const cell of skeleton.cells) {
       const part = onDisk<CellPart>('wells', CELL_FILES.core(cell.id));
@@ -132,7 +133,7 @@ describe('decoration files on disk', () => {
         expect(part.hops.reading.next[String(f.id)]).toBeDefined();
         expect(part.hops.hilbert.prev[String(f.id)]).toBeDefined();
       }
-      for (const kind of ['neighbors', 'around'] as const) {
+      for (const kind of ['neighbors', 'around', 'near'] as const) {
         const ids = Object.keys(
           onDisk<{ features: object }>('wells', CELL_FILES[kind](cell.id)).features,
         );
@@ -142,7 +143,7 @@ describe('decoration files on disk', () => {
     expect(seen.size).toBe(5673);
   });
 
-  it('no file a page loads is large: half a megabyte for a part, 3 MB for anything', () => {
+  it('no file a page loads is large: 1 MB at most for a part, 3 MB for anything', () => {
     const walk = (dir: string): string[] =>
       readdirSync(dir).flatMap((name) => {
         const full = path.join(dir, name);
@@ -154,7 +155,10 @@ describe('decoration files on disk', () => {
       if (name.endsWith('features.geojson')) continue;
       const bytes = statSync(file).size;
       expect(bytes, name).toBeLessThan(3 * 1024 * 1024);
-      if (name.startsWith('wells' + path.sep)) expect(bytes, name).toBeLessThan(512 * 1024);
+      // A part of the split layer. Who is near whom is the largest, and the rarest to load.
+      if (name.startsWith('wells' + path.sep)) {
+        expect(bytes, name).toBeLessThan((name.endsWith('.near.json') ? 1024 : 512) * 1024);
+      }
     }
   });
 
