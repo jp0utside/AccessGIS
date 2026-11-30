@@ -1,7 +1,8 @@
 // The list mode in the browser: the list as real page content, the view toggle, and one task
 // per input profile (docs/DESIGN.md section 5.4).
 
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { Presser, TARGET, libraries, openStage, probe, reportInputs } from './helpers';
 
 const current = (page: Page) => page.locator('[data-testid="list"] li[aria-current="true"]');

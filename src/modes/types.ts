@@ -4,7 +4,14 @@
 
 import type { Announcer } from '../a11y/announcer';
 import type { CommandRegistry } from '../commands/registry';
-import type { CommandId, CommandResult, Fact, InputProfileId } from '../commands/types';
+import type {
+  CommandArgs,
+  CommandId,
+  CommandResult,
+  Fact,
+  InputProfileId,
+} from '../commands/types';
+import type { Need } from '../data/store';
 import type { FeatureId } from '../data/types';
 import type { Binding } from '../input/profiles';
 import type { MapSurface } from '../map/surface';
@@ -34,6 +41,8 @@ export interface ListItem {
   id: FeatureId;
   /** "Belmont Library, Belmont, 1.2 miles south of the previous". */
   text: string;
+  /** (M4) The item's number in the whole list, starting at 1. */
+  number: number;
 }
 
 export interface ListGroup {
@@ -42,13 +51,21 @@ export interface ListGroup {
   header: string | null;
   /** The number of the group's first item in the whole list, starting at 1. */
   start: number;
+  /**
+   * The items of the group whose facts have loaded. In a large layer the lines arrive cell by
+   * cell (docs/DESIGN.md section 13.2), so this can be fewer than `count` for a moment.
+   */
   items: ListItem[];
+  /** (M4) How many items the group has in all. */
+  count: number;
 }
 
 export interface ListContent {
   /** "Libraries, in reading order". */
   title: string;
   groups: ListGroup[];
+  /** (M4) Set while lines are still loading: how many are here, out of how many. */
+  loading?: { loaded: number; total: number };
 }
 
 /**
@@ -95,7 +112,10 @@ export interface ModeContext {
 /** The feature a mode was asked to start at, when it is in the session's layer. */
 export function startFeature(ctx: ModeContext): FeatureId | null {
   const id = ctx.start;
-  return id !== undefined && id !== null && ctx.session.has(id) ? id : null;
+  // With a filter on, a place that does not pass it is not a place to start at.
+  return id !== undefined && id !== null && ctx.session.has(id) && ctx.session.passes(id)
+    ? id
+    : null;
 }
 
 /** How a mode behaves inside an embedded map on a page (AGENTS.md, architecture rule 6). */
@@ -138,6 +158,20 @@ export interface Mode {
   /** How a switch user opens the command menu in this mode, in a few words, for the menu card. */
   menuAccess?: string;
   embedded?: EmbeddedBehavior;
+  /**
+   * (M4) Data the mode reads about a feature it shows as the focus, beyond the feature's own
+   * facts: the arrow picker reads its neighbors, the list the item before it. Decoration is
+   * loaded when it is needed (docs/DESIGN.md section 13.2), and this is how a mode says what
+   * it needs. Called before the mode is entered too, so it uses the context it is given.
+   */
+  focusNeeds?(layerId: string, id: FeatureId, ctx: ModeContext): Need[];
+  /**
+   * (M4) Data the mode reads when one of its own commands runs, when it is entered ("enter"),
+   * and what its next steps are likely to read, to load ahead of time ("ahead"). A function
+   * here must not fail on data that has not arrived: it names what it can tell so far, and is
+   * asked again after each load.
+   */
+  needs?(what: CommandId | 'enter' | 'ahead', args: CommandArgs, ctx: ModeContext): Need[];
 }
 
 export type ModeFactory = () => Mode;

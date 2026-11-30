@@ -39,6 +39,8 @@ export type PressEvent =
   | { kind: 'waiting'; token: string };
 
 interface Held {
+  /** True when a multi-press pattern can be made on this input. */
+  patterned: boolean;
   downAt: number;
   timer: ReturnType<typeof setTimeout> | null;
   /** True when the long hold has already run its command. */
@@ -70,11 +72,16 @@ export class PressInterpreter {
     private readonly now: () => number = () => Date.now(),
   ) {}
 
-  /** A key or switch went down. `repeat` is the keyboard's own auto-repeat. */
-  down(token: string, repeat = false): void {
+  /**
+   * A key or switch went down. `repeat` is the keyboard's own auto-repeat. `patterned` is
+   * false for an input the multi-press pattern is not set on (docs/DESIGN.md section 11.1):
+   * its presses never wait for the pattern's window.
+   */
+  down(token: string, repeat = false, patterned = true): void {
     const t = this.timing();
-    if (!timingIsOn(t)) {
-      // Nothing is timed: every key down is a press, as in Milestone 1.
+    const multi = patterned && t.multiCount >= 2;
+    if (!(t.debounceMs > 0 || t.holdMs > 0 || t.longHoldMs > 0 || multi)) {
+      // Nothing times this input: every key down is a press, as in Milestone 1.
       this.emit({ kind: 'press', token });
       return;
     }
@@ -87,7 +94,7 @@ export class PressInterpreter {
       this.emit({ kind: 'ignored', token, reason: 'debounce' });
       return;
     }
-    const state: Held = { downAt: now, timer: null, fired: false };
+    const state: Held = { patterned, downAt: now, timer: null, fired: false };
     this.held.set(token, state);
     if (t.longHoldMs > 0) {
       state.timer = setTimeout(() => {
@@ -104,7 +111,7 @@ export class PressInterpreter {
     }
     // With no hold timing the press counts at once. Otherwise it waits for the release, so a
     // long hold does not also run the plain command.
-    if (t.holdMs === 0 && t.longHoldMs === 0) this.accept(token, t, now);
+    if (t.holdMs === 0 && t.longHoldMs === 0) this.accept(token, t, now, patterned);
   }
 
   up(token: string): void {
@@ -123,7 +130,7 @@ export class PressInterpreter {
       this.emit({ kind: 'ignored', token, reason: 'too-short' });
       return;
     }
-    this.accept(token, t, now);
+    this.accept(token, t, now, state.patterned);
   }
 
   /** Forget everything in progress (the map lost focus, or the mode is leaving). */
@@ -140,9 +147,9 @@ export class PressInterpreter {
     return this.series.size > 0;
   }
 
-  private accept(token: string, t: TimingSettings, now: number): void {
+  private accept(token: string, t: TimingSettings, now: number, patterned: boolean): void {
     this.lastEnd.set(token, now);
-    if (t.multiCount < 2) {
+    if (t.multiCount < 2 || !patterned) {
       this.emit({ kind: 'press', token });
       return;
     }

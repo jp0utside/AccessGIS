@@ -1,7 +1,6 @@
 // Helpers for the browser tests.
 
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
+import { readDecoration } from '../support/data';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import type { IndexFile, NeighborsFile, OrderFile } from '../../src/data/types';
 
@@ -10,9 +9,8 @@ export const PROFILES = ['keyboard', 'switch2', 'switch1'] as const;
 export type ModeId = (typeof MODES)[number];
 export type ProfileId = (typeof PROFILES)[number];
 
-const DATA_DIR = path.resolve(process.cwd(), 'public/data');
-export const readData = <T>(layer: string, file: string): T =>
-  JSON.parse(readFileSync(path.join(DATA_DIR, layer, file), 'utf8')) as T;
+/** A decoration file of a layer. A layer that is split by cell is put together from its parts. */
+export const readData = <T>(layer: string, file: string): T => readDecoration<T>(layer, file);
 
 export const libraries = {
   index: readData<IndexFile>('libraries', 'index.json'),
@@ -29,19 +27,38 @@ interface LogEntry {
   result: { kind: string; [key: string]: unknown };
 }
 
+/**
+ * Wait until no command is waiting for data. Decoration is loaded when it is needed, so a key
+ * press can take effect a moment later; every read of the probe waits for that first.
+ */
+const settled = (page: Page) => page.evaluate(() => window.__lab?.settled());
+
 export const probe = {
-  log: (page: Page) => page.evaluate(() => window.__lab!.log() as unknown) as Promise<LogEntry[]>,
+  settled,
+  log: async (page: Page) => {
+    await settled(page);
+    return page.evaluate(() => window.__lab!.log() as unknown) as Promise<LogEntry[]>;
+  },
   lastResult: async (page: Page) => {
     const log = await probe.log(page);
     return log[log.length - 1]?.result ?? null;
   },
-  inputCount: (page: Page) => page.evaluate(() => window.__lab!.inputCount()),
-  said: (page: Page) => page.evaluate(() => window.__lab!.announcements()),
+  inputCount: async (page: Page) => {
+    await settled(page);
+    return page.evaluate(() => window.__lab!.inputCount());
+  },
+  said: async (page: Page) => {
+    await settled(page);
+    return page.evaluate(() => window.__lab!.announcements());
+  },
   lastSaid: async (page: Page) => {
     const all = await probe.said(page);
     return all[all.length - 1] ?? '';
   },
-  focus: (page: Page) => page.evaluate(() => window.__lab!.focus()),
+  focus: async (page: Page) => {
+    await settled(page);
+    return page.evaluate(() => window.__lab!.focus());
+  },
   mode: (page: Page) => page.evaluate(() => window.__lab?.mode() ?? null),
 };
 

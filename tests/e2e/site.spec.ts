@@ -1,7 +1,8 @@
 // Routes, the stage, the embedded map and accessibility scans.
 
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { continueWithoutBasemap, expect, test } from './fixtures';
 import { MODES, mockCountyService, openStage, probe } from './helpers';
 
 const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
@@ -78,11 +79,11 @@ test.describe('routes', () => {
       await expect(page.getByRole('heading', { level: 3, name: label })).toBeVisible();
     }
     await page.getByRole('heading', { level: 3, name: 'Reading order' }).getByRole('link').click();
-    await expect(page).toHaveURL(/\/modes\/reading-order\?scenario=starter$/);
+    await expect(page).toHaveURL(/\/modes\/reading-order\/\?scenario=starter$/);
     // One table of keys for each input profile.
     await expect(page.getByRole('table')).toHaveCount(3);
     await page.getByTestId('open-stage').click();
-    await expect(page).toHaveURL(/\/modes\/reading-order\/stage\?/);
+    await expect(page).toHaveURL(/\/modes\/reading-order\/stage\/\?/);
     await expect(page.getByTestId('stage')).toHaveAttribute('data-ready', 'true');
   });
 
@@ -100,16 +101,16 @@ test.describe('routes', () => {
     page,
   }) => {
     await page.goto('/modes/segmentation?scenario=starter');
-    await expect(page).toHaveURL(/\/modes\/reading-order\?scenario=starter$/);
+    await expect(page).toHaveURL(/\/modes\/reading-order\/\?scenario=starter$/);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Reading order');
     await page.goto('/modes/segmentation/stage?scenario=starter&map=off&input=switch2');
-    await expect(page).toHaveURL(/\/modes\/reading-order\/stage\?.*input=switch2/);
+    await expect(page).toHaveURL(/\/modes\/reading-order\/stage\/\?.*input=switch2/);
     await expect(page.getByTestId('stage')).toHaveAttribute('data-ready', 'true');
     await page.goto('/example-page?mode=segmentation&map=off');
-    await expect(page).toHaveURL(/example-page\?mode=reading-order&map=off$/);
+    await expect(page).toHaveURL(/example-page\/\?mode=reading-order&map=off$/);
     // Milestone 1's direction mode was replaced by the arrow picker.
     await page.goto('/modes/direction/stage?scenario=starter&map=off');
-    await expect(page).toHaveURL(/\/modes\/arrow-picker\/stage\?/);
+    await expect(page).toHaveURL(/\/modes\/arrow-picker\/stage\/\?/);
   });
 
   test('an unknown mode is a not-found page', async ({ page }) => {
@@ -143,7 +144,7 @@ test.describe('test stage', () => {
       await expect(page.locator('[data-announcer-region="polite"]')).not.toBeEmpty();
       await expect(page.locator('[aria-live]')).toHaveCount(2);
       await page.keyboard.press('Escape');
-      await expect(page).toHaveURL(new RegExp('/modes/' + mode + '\\?scenario=starter$'));
+      await expect(page).toHaveURL(new RegExp('/modes/' + mode + '/\\?scenario=starter$'));
     });
   }
 
@@ -151,10 +152,10 @@ test.describe('test stage', () => {
     await openStage(page, 'arrow-picker');
     await page.getByLabel('Verbosity').focus();
     await page.keyboard.press('Escape');
-    await expect(page).toHaveURL(/\/modes\/arrow-picker\?scenario=starter$/);
+    await expect(page).toHaveURL(/\/modes\/arrow-picker\/\?scenario=starter$/);
     await openStage(page, 'arrow-picker');
     await page.getByTestId('leave-stage').click();
-    await expect(page).toHaveURL(/\/modes\/arrow-picker\?scenario=starter$/);
+    await expect(page).toHaveURL(/\/modes\/arrow-picker\/\?scenario=starter$/);
   });
 
   test('Escape closes one thing at a time: settings, then the menu, then the stage', async ({
@@ -173,7 +174,7 @@ test.describe('test stage', () => {
     await page.keyboard.press('Escape');
     await expect(menu).toHaveAttribute('data-open', 'false');
     await expect(page.getByTestId('caption')).toHaveText('Menu closed.');
-    await expect(page).toHaveURL(/\/stage\?/);
+    await expect(page).toHaveURL(/\/stage\/\?/);
     await expect(page.getByTestId('map-host')).toHaveAttribute('role', 'application');
     // The same from the stage controls and from a row of the menu card.
     await page.keyboard.press('s');
@@ -181,13 +182,13 @@ test.describe('test stage', () => {
     await page.getByLabel('Verbosity').focus();
     await page.keyboard.press('Escape');
     await expect(menu).toHaveAttribute('data-open', 'false');
-    await expect(page).toHaveURL(/\/stage\?/);
+    await expect(page).toHaveURL(/\/stage\/\?/);
     await page.getByTestId('map-host').focus();
     await page.keyboard.press('m');
     await menu.getByRole('button', { name: 'Help' }).focus();
     await page.keyboard.press('Escape');
     await expect(menu).toHaveAttribute('data-open', 'false');
-    await expect(page).toHaveURL(/\/stage\?/);
+    await expect(page).toHaveURL(/\/stage\/\?/);
     // Every Escape was logged as the command it ran.
     const escapes = (await probe.log(page)).filter((e) => e.source?.input === 'Escape');
     expect(escapes.map((e) => e.command)).toEqual([
@@ -198,7 +199,7 @@ test.describe('test stage', () => {
     ]);
     // With nothing open, Escape leaves.
     await page.keyboard.press('Escape');
-    await expect(page).toHaveURL(/\/modes\/reading-order\?scenario=starter$/);
+    await expect(page).toHaveURL(/\/modes\/reading-order\/\?scenario=starter$/);
   });
 
   test('the explainer key tables say what Escape does in each place', async ({ page }) => {
@@ -223,7 +224,7 @@ test.describe('test stage', () => {
     await expect(page.getByTestId('panel')).toContainText('Belmont Library');
     // Another mode chosen on the stage starts at the same feature.
     await page.getByTestId('mode-selector').getByRole('button', { name: 'Focus region' }).click();
-    await expect(page).toHaveURL(/\/modes\/focus-region\/stage\?.*start=6/);
+    await expect(page).toHaveURL(/\/modes\/focus-region\/stage\/\?.*start=6/);
     await expect(page.getByTestId('stage')).toHaveAttribute('data-ready', 'true');
     await expect(page.getByTestId('caption')).toContainText('centered on Belmont Library');
     // The region is on Belmont: listing what is inside finds it without a move.
@@ -494,8 +495,10 @@ test.describe('focus standard', () => {
     await page.keyboard.press('l');
     await page.keyboard.press('l');
     await page.keyboard.press('Enter');
+    // Each new layer is loaded when it is asked for. With the map on, the test server is also
+    // handing out the map's own code in many small files, so this can take a few seconds.
     await expect
-      .poll(() => mark(page, 'data-focus-mark'))
+      .poll(() => mark(page, 'data-focus-mark'), { timeout: 30_000 })
       .toMatchObject({ kind: 'area', halo: '#ffdd00', ring: '#0b0c0c', haloPx: 15, ringPx: 5 });
   });
 
@@ -556,6 +559,8 @@ test.describe('command menu', () => {
       'Go up to the zone this is in',
       'Go inside this zone',
       'Change layerLibraries',
+      'FilterNone',
+      'Find by name',
       'Settings',
       'Profiles',
       'Help',
@@ -584,12 +589,17 @@ test.describe('command menu', () => {
     await page.getByTestId('menu').getByRole('button', { name: 'Inside which zones' }).click();
     expect(await probe.lastSaid(page)).toMatch(/^Westlake Branch Library is inside: /);
     const log = await probe.log(page);
-    expect(log[log.length - 1]).toMatchObject({
+    // The zones were not loaded yet, so the click is logged when it was made, and its result
+    // when the data had arrived. It is one input.
+    expect(log.filter((entry) => entry.source?.input === 'pointer')).toHaveLength(1);
+    expect(log.find((entry) => entry.source?.input === 'pointer')).toMatchObject({
       command: 'menu.select',
-      source: { input: 'pointer' },
     });
+    expect(log[log.length - 1]).toMatchObject({ command: 'menu.select' });
+    expect(log[log.length - 1]!.result.kind).toBe('containedBy');
+    expect(await probe.inputCount(page)).toBe(1);
     await page.getByTestId('menu').getByRole('button', { name: 'Leave the stage' }).click();
-    await expect(page).toHaveURL(/\/modes\/arrow-picker\?scenario=starter$/);
+    await expect(page).toHaveURL(/\/modes\/arrow-picker\/\?scenario=starter$/);
   });
 
   test('two switches can leave the stage through the menu, with no Escape key', async ({
@@ -601,12 +611,12 @@ test.describe('command menu', () => {
       await page.keyboard.press('Space');
     }
     await page.keyboard.press('Enter');
-    for (let i = 0; i < 12 && (await probe.lastSaid(page)) !== 'Leave the stage.'; i++) {
+    for (let i = 0; i < 16 && (await probe.lastSaid(page)) !== 'Leave the stage.'; i++) {
       await page.keyboard.press('Space');
     }
     await expect(scanned(page)).toHaveText('Leave the stage');
     await page.keyboard.press('Enter');
-    await expect(page).toHaveURL(/\/modes\/arrow-picker\?scenario=starter$/);
+    await expect(page).toHaveURL(/\/modes\/arrow-picker\/\?scenario=starter$/);
   });
 
   test('pinned favorites sit on top with numbers, and are kept in the URL', async ({ page }) => {
@@ -713,7 +723,7 @@ test.describe('settings profiles', () => {
     await row(page, 'Profiles').click();
     await expect(row(page, 'Use Profile 1')).toContainText('Arrow picker');
     await row(page, 'Use Profile 1').click();
-    await expect(page).toHaveURL(/\/modes\/arrow-picker\/stage\?/);
+    await expect(page).toHaveURL(/\/modes\/arrow-picker\/stage\/\?/);
     await expect(page.getByTestId('stage')).toHaveAttribute('data-ready', 'true');
     await expect(page.getByLabel('Simulate my input')).toHaveValue('switch2');
     await expect(page).toHaveURL(/order=snake/);
@@ -740,6 +750,7 @@ test.describe('settings profiles', () => {
 
     const other = await browser.newContext();
     const visitor = await other.newPage();
+    await continueWithoutBasemap(visitor);
     await visitor.goto(link);
     await expect(visitor.getByTestId('stage')).toHaveAttribute('data-ready', 'true');
     await expect(visitor.getByLabel('Simulate my input')).toHaveValue('switch1');

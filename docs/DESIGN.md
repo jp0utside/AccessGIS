@@ -30,7 +30,8 @@ A command says what happens. A mode chooses which commands it exposes, their bin
 | Info | `info.around(layer)`, `info.containedBy(layers)` | Inspect queries |
 | View | `view.zoom(dir)`, `view.pan(direction)`, `view.fitFocus` | Change the visible map |
 | View | `view.setStep(size)` | Distance used by pan and stepped moves |
-| Data | `layer.select(id)`, `layer.next`, `filter.set`, `filter.clear` | Change which data the focus moves through |
+| Data | `layer.select(id)`, `layer.next`, `filter.set(filter)`, `filter.clear` | Change which data the focus moves through |
+| Find | `find.open` | (M4) Move to the page's "Find by name" field (section 13.3) |
 | Session | `mode.help`, `mode.settings`, `mode.exit` | Help, settings, leave the stage |
 | Menu | `menu.open(page)`, `menu.close`, `menu.next`, `menu.prev`, `menu.select(itemId)`, `menu.pin(itemId)` | Open and work the command menu (section 2.1) |
 | Scan | `scan.toggle`, `scan.speed(delta)` | Pause or resume one-switch auto-scan; make it faster or slower |
@@ -48,13 +49,11 @@ A command says what happens. A mode chooses which commands it exposes, their bin
 
 Milestone 2 removed `neighbor.cycle` and `neighbor.go` together with the `direction` mode they belonged to. `focus.neighbor(direction)` stays in the core set and keeps its handler, but no mode binds it now.
 
-### Command status after Milestone 3
+### Command status after Milestone 4
 
-Built: every core command except the two below, and all extension commands above. New in Milestone 2: `info.around`, `info.containedBy`, `mode.settings`, the `menu.*` commands and the `scan.*` commands. New in Milestone 3: `focus.parent` and `focus.child` (section 12.5).
+Every command of the vocabulary is built. New in Milestone 2: `info.around`, `info.containedBy`, `mode.settings`, the `menu.*` commands and the `scan.*` commands. New in Milestone 3: `focus.parent` and `focus.child` (section 12.5). New in Milestone 4: `filter.set` and `filter.clear`, the last two that were waiting, and one added command, `find.open` (section 13.3).
 
-In the vocabulary but not built yet (they return `blocked` with reason `not-available`): `filter.set`, `filter.clear`.
-
-Some core commands need a running mode (its scan timer or its command menu), so `src/modes/base.ts` registers them when a mode starts and removes them when it stops: `scan.toggle`, `scan.speed`, `mode.settings` and the `menu.*` commands. Outside a mode they are `blocked`, like any command with no handler.
+Some core commands need a running mode (its scan timer or its command menu), so `src/modes/base.ts` registers them when a mode starts and removes them when it stops: `scan.toggle`, `scan.speed`, `mode.settings` and the `menu.*` commands. Outside a mode they are `blocked`, like any command with no handler. `find.open` belongs to the page: the page that has a "Find by name" field registers it, and on a page without one it is `blocked`.
 
 ### Command results
 
@@ -73,15 +72,17 @@ How this is built (`src/commands/`):
 - `registry.call()` is also how the command menu and the switch "menu stops" run a command: `menu.select` on "Describe" logs one entry whose result is the `described` result.
 - Milestone 3 added result kinds without changing any: `level` (a move up or down the hierarchy, section 12.5), `arrowGroup` (a compass group of arrows, section 5.3) and `listView` (what the list mode shows, section 5.4). A `blocked` result can carry the place and the kind of thing it is about (`about`, `noun`), a `candidate` can carry its `group`, and a `regionListed` its `total`.
 - `inputCount()` counts every press of a multi-press pattern (Milestone 3), so one log entry made of three presses is three inputs. `registry.onIgnored()` lets the session recorder hear about dropped presses.
+- **A command can wait for its data** (Milestone 4, section 13.2). Handlers are still synchronous. Before a command runs, the registry's gate (`setGate`) asks whether the files the command reads are loaded. If they are, nothing changes. If not, the log gets a `pending` entry now (`what: 'data'`), which carries the input, and the command's own result later, as a deferred entry whose `origin` is that input and whose `source` is null. So a press is counted once. Commands asked for while one waits run after it, in order. `registry.run(..., { urgent: true })` skips the wait and the queue: Escape uses it. `registry.settled()` resolves when nothing is waiting.
+- Milestone 4 added two result kinds, `filter` and `find`, and optional fields: `filter` on an `overview` and on a `regionListed`, and `filterCleared` on a `layerChanged` and a `level`. The input source of a log entry can be `find`, with `presses` for the keys typed in the field; `inputCount()` counts them.
 
 ### 2.1 The command menu
 
 One list of commands that every input profile can reach (`src/menu/menu.ts`). It replaces the "Inspect menu" proposed after Milestone 1.
 
-- **Items, in a fixed order:** any items the mode adds (reading order adds "Back to the cells" while on a place; the list adds "Next header", "Previous header", "First item" and "Change what is shown"), then Describe (`info.describe`, full), Where am I (`info.whereAmI`), What is around (a page of layers, then `info.around(layer)`), Inside which zones (`info.containedBy`), Go up to the zone this is in (`focus.parent`) and Go inside this zone (`focus.child`) in the modes that expose them (Milestone 3), Change layer (a page of layers, then `layer.select`), Settings (a page), Profiles (a page, section 11), Help (`mode.help`), any items the page adds for as long as they apply ("Give up the task" while a benchmark task runs, section 12.3), Close the menu, Leave (`mode.exit`).
+- **Items, in a fixed order:** any items the mode adds (reading order adds "Back to the cells" while on a place; the list adds "Next header", "Previous header", "First item" and "Change what is shown"), then Describe (`info.describe`, full), Where am I (`info.whereAmI`), What is around (a page of layers, then `info.around(layer)`), Inside which zones (`info.containedBy`), Go up to the zone this is in (`focus.parent`) and Go inside this zone (`focus.child`) in the modes that expose them (Milestone 3), Change layer (a page of layers, then `layer.select`), Filter (pages of values, then `filter.set`; the row shows the filter that is on) and Find by name (`find.open`, where the page has the field) (Milestone 4, section 13.3), Settings (a page), Profiles (a page, section 11), Help (`mode.help`), any items the page adds for as long as they apply ("Give up the task" while a benchmark task runs, section 12.3), Close the menu, Leave (`mode.exit`).
 - **The menu never reorders itself.** A user can pin commands to the top; pinned commands come first in the order they were pinned and get the numbers 1 to 9. Pins are a setting (`pinned`), so they are in profiles and in the URL.
 - **State only.** The controller holds which page is open and where the cursor is. The `menu.*` commands change it and return a `menu` result that carries the whole menu (`MenuFacts`), so announcements and views need nothing else. The stage and the embedded map draw a card from those facts; every row is a real button, and a click runs `menu.select(itemId)` with the input `pointer`.
-- **Pages:** main, What is around, Go inside this zone (Milestone 3, where a zone holds more than one kind of thing), Change layer, Settings, Press timing, Pinned commands, Profiles, Delete a profile. Every page but the main one starts with Back. On a settings row, Select moves the setting to its next value and says it; the menu stays open. This is the settings screen, and because it is the menu it works with one switch.
+- **Pages:** main, What is around, Go inside this zone (Milestone 3, where a zone holds more than one kind of thing), Change layer, Filter and its pages of values (Milestone 4), Settings, Press timing, Pinned commands, Basemap key (Milestone 4, section 13.1), Profiles, Delete a profile. A page can be made when it is opened (`menu.addPages`), which the lists of filter values use, and a page can name the data it lists (`MenuPage.needs`), which is loaded before the page opens. Every page but the main one starts with Back. On a settings row, Select moves the setting to its next value and says it; the menu stays open. This is the settings screen, and because it is the menu it works with one switch.
 - **How each profile gets in:** keyboard: M (and S for the settings page). Switch profiles have no spare input, so each mode gives them a stop: reading order opens the menu with Select on a place, the arrow picker has one more stop after the last arrow, and the focus region has "Command menu" as its last action. Any profile can also map a press pattern to it (section 11).
 - **While the menu is open** only the menu bindings act (binding context `menu`), in every mode: next and previous item, select, close, pin, and digits for pinned items. The auto-scan steps through the items. M or Backspace closes the menu.
 - **Escape closes one thing at a time** (Milestone 3). On a page that was opened from another page (Settings from the menu, Press timing from Settings) Escape goes back one page. On the first page it closes the menu. Only Escape with the menu closed leaves the stage or the embedded map. `MenuController.escapeStep()` says which command Escape runs (`menu.select` on Back, or `menu.close`), so it is logged like any other input. Settings opened straight from the map (S) is the only thing open, so Escape closes it. The stage controls and the menu card follow the same rule.
@@ -89,7 +90,7 @@ One list of commands that every input profile can reach (`src/menu/menu.ts`). It
 
 ## 3. Mode contract
 
-The contract (`src/modes/types.ts`). Milestones 2 and 3 only added to it; nothing a Milestone 1 mode relied on changed. Milestone 3 added two optional fields of the context: `start` (section 12.2) and `list` (section 5.4).
+The contract (`src/modes/types.ts`). Milestones 2, 3 and 4 only added to it; nothing a Milestone 1 mode relied on changed. Milestone 3 added two optional fields of the context: `start` (section 12.2) and `list` (section 5.4). Milestone 4 added two optional fields of the mode, `focusNeeds` and `needs`, with which a mode says what data it reads (section 13.2).
 
 ```ts
 interface Mode {
@@ -107,6 +108,10 @@ interface Mode {
   menuItems?(): MenuItemDef[];      // (M2) the mode's own commands for the command menu
   menuAccess?: string;              // (M2) how a switch user opens the menu, for the menu card
   embedded?: EmbeddedBehavior;      // how the mode behaves inside a page
+  // (M4) Data the mode reads about a feature it shows as the focus, beyond the feature's own facts.
+  focusNeeds?(layerId: string, id: FeatureId, ctx: ModeContext): Need[];
+  // (M4) Data the mode reads for one of its own commands, on entering, and for its likely next steps.
+  needs?(what: CommandId | 'enter' | 'ahead', args: CommandArgs, ctx: ModeContext): Need[];
 }
 
 interface ModeContext {
@@ -137,9 +142,10 @@ interface Binding {
 Rules that go with it:
 
 - A mode calls `startMode()` (`src/modes/base.ts`) in `enter`. It sets the host to `role="application"`, registers the mode's extension commands and the mode-bound core commands (section 2), attaches `keydown`, `keyup`, `focusin` and `focusout` listeners to the host, starts the press interpreter and the scan timer, gives the command menu the mode's items, and subscribes to command results and to settings. `exit` calls the function `startMode()` returned, which undoes each of those, closes the menu, clears the session's scope (Milestone 3), empties the details panel and clears the map marks. The shared teardown test (`expectCleanTeardown` in `tests/unit/helpers.ts`) checks listeners, live regions, host attributes, registered commands, the panel, the menu, and that no key is captured after exit; a second test checks that no timer is left.
+- **Data on demand (Milestone 4, section 13.2).** `enter` is still synchronous and still announces at once. What it reads is loaded before it is called: a page enters a mode with `manager.enterWhenReady(mode)`, which loads `enterNeeds(mode, ctx)` and then calls `enter`. With everything loaded (the unit tests, the benchmark) `manager.enter(mode)` works as before. `startMode()` also sets the registry's gate from `commandNeeds()` (`src/data/needs.ts`) and the mode's `needs`, holds presses made while a command waits and looks each one up when its turn comes (what Enter does depends on where the mode is by then), keeps the auto-scan still meanwhile, says "Loading." after 0.8 seconds of waiting, and after every result starts loading what the next steps will read. `exit` drops any command that was still waiting.
 - Key listeners sit on the host only, never on the document. Keys typed in the stage controls do not reach the mode.
 - Tab is never bound, so focus can always leave. Keys with Ctrl, Alt or Meta pass through to the browser.
-- Escape acts at once in every mode and profile: press timing never delays or drops it, and it drops any press that timing was still holding back. It closes the innermost open thing (section 2.1) and, with nothing open, runs `mode.exit`. The mode manager (`src/modes/manager.ts`) sees the `exit` result, exits the mode and tells the page.
+- Escape acts at once in every mode and profile: press timing never delays or drops it, it never waits for data, and it drops any press that timing or a load was still holding back. It closes the innermost open thing (section 2.1) and, with nothing open, runs `mode.exit`. The mode manager (`src/modes/manager.ts`) sees the `exit` result, exits the mode and tells the page.
 - A binding may only name a command listed in the mode's `commands`.
 - Every mode includes `menuBindings()` in its bindings. While the menu is open only bindings with `when: 'menu'` act; while it is closed only the others do.
 - The help text and the key tables on the explainer page are built from the bindings, so they cannot drift from what the keys do.
@@ -169,6 +175,11 @@ The announcer (`src/a11y/announcer.ts`) owns one polite and one assertive live r
 | `context.json` | Containing city and supervisor district; nearest named neighbor from any loaded point layer |
 | `salience.json` | A rank for which features to mention first in an overview (start simple: population or area for zones, distance from the layer's center for points) |
 | `hierarchy.json` | (M3) Parent and child links between the layers of a scenario: for each feature, its parent in the parent layer and its children in each child layer |
+| `filters.json` | (M4) What a filter can narrow the layer by: every value of each filter field, and every zone of each zone layer above the layer, each with the ids of its features. The distances of the filter by distance |
+| `near.json` | (M4) For each feature, the features within the largest of those distances, nearest first, and how many are within each distance |
+| `scenarios/<id>.json` | (M4) The manifest of a scenario: its layers, their folders, counts, extents and source facts. The one file a page reads first |
+
+A layer marked `large` has no whole-layer `index.json`, `neighbors.json`, `around.json`, `containment.json`, `context.json`, `hierarchy.json` or `near.json`. It is split by cell (section 13.2): `order.json` is a skeleton, `cells/<cell>.json` holds the features' own facts, `cells/<cell>.neighbors.json`, `cells/<cell>.around.json` and `cells/<cell>.near.json` the rest, and `names.json` every label for find by name.
 
 Descriptions come later, generated offline from these facts.
 
@@ -291,6 +302,9 @@ List flattening: the features of a layer as one list, beside the map or alone. A
 
 ## 6. Site structure
 
+Since Milestone 4 the site can be served from a sub-path, and every address ends in a slash (section 13.1). The routes below are written without the base and without that slash.
+
+- `/basemap-key`: (M4) the form for entering, changing or removing the basemap key. The same form stands before the first page of a visit.
 - `/`: overview and the narrative pages (problem, equivalence, five layers, strategies, modes, compatibility grid, data types, county takeaways).
 - `/modes/<mode-id>?scenario=<id>`: the explainer for one mode, with a button to open the test stage.
 - `/modes/<mode-id>/stage?scenario=<id>`: the full-screen test stage.
@@ -299,6 +313,7 @@ List flattening: the features of a layer as one list, beside the map or alone. A
 - Controls on every stage: "simulate my input" (keyboard, 2 switches, 1 switch), verbosity, "screen off" (hides the map visually, keeps it for assistive technology), and for one switch the seconds on each item and a pause button. Every other setting is in the command menu's Settings page. Since Milestone 3 the side column also has the "Test session" card (section 12.3).
 - Scenario ids: `starter`, `nested`, `wells` (section 7). Every explainer page lists the scenarios as links.
 - Milestone 3 parameters of a stage address, beside the settings: `layer` and `start` (where the mode starts, section 12.2), `task` and `record` (section 12.3). `layer` and `start` also work on the example page.
+- Milestone 4: `filter` on a stage address puts a filter on from the first moment (section 13.3), and the stage keeps `filter` and `layer` in step with what is on. The side column of the stage starts with the filter card and the "Find by name" field, and ends with a short footer.
 
 ## 7. Scenarios
 
@@ -312,13 +327,13 @@ Milestone 3 also added `wells`: the county Wells layer (5,673 points) with City 
 
 ## 8. Site decisions (Milestone 1)
 
-- **Routing.** One HTML file and a small router in `src/main.ts`. Links are ordinary links, so every route is a full page load and every mode starts clean. The dev server and any host must serve `index.html` for unknown paths.
+- **Routing.** One HTML file and a small router in `src/main.ts`. Links are ordinary links, so every route is a full page load and every mode starts clean. The dev server serves `index.html` for unknown paths. A host that cannot (GitHub Pages) gets a real page for every route from the build (Milestone 4, section 13.1).
 - **Stage settings live in the URL**: `input=keyboard|switch2`, `verbosity=brief|standard|full`, `screen=off`. A setup can be linked, reloaded and tested. `map=off` skips the map, which most browser tests use for speed.
 - **Stage controls**: input profile, verbosity and screen off. The scan speed control from section 6 waits for one-switch auto-scan, the first thing that has a speed.
 - **Screen off** hides the map from sight (the map stays in the page). The application region, the announcements and the caption carry on. The caption stays visible because it stands in for speech when no screen reader is running.
 - **The map takes no input of its own.** The ArcGIS map element is inert and hidden from assistive technology. What assistive technology gets is the host (an application region with a name) and the announcer.
 - **Highlights** are a white stroke under a dark blue one, plus a shape: a ring for a focused point, a dashed diamond for a point on offer, a thick outline with diagonal hatching for a polygon. Layers differ by marker shape and line style as well as color.
-- **No basemap without a key.** With `VITE_ARCGIS_API_KEY` set, the map uses the `arcgis/light-gray` basemap. Without it, the map shows the county layers on a plain background.
+- **No basemap without a key.** With a key the map uses the `arcgis/light-gray` basemap. Without one, the map shows the county layers on a plain background. Since Milestone 4 the key comes from the visitor, not from the build (section 13.1).
 - **Embedded map.** The host is a focusable group until the user presses Enter. Escape leaves and keeps focus on the map. Moving focus out (Tab or a click) also exits the mode. A skip link sits before the map.
 - **Example page** content is made up ("Places to read"), is labeled "Example page" at the top, and has no county branding. Every page footer says the site is a personal project and not an official county website.
 - **Tests read a probe.** The stage and embedded map set `window.__lab` (command log, input count, announcements, focus). Browser tests and later measurements use it.
@@ -336,9 +351,9 @@ Milestone 3 also added `wells`: the county Wells layer (5,673 points) with City 
 - **Map layers are ink only** and differ by shape, never by color: circle, square and triangle markers for the three point layers; short dots, dashes and long dash-dots for the three zone layers. Diamonds are kept for neighbors on offer in the arrow picker. The plain background (no basemap key) is white.
 - **Cursor size** (S6) is a setting: `large` thickens the page focus (6 px outline, 4 px away) and scales the map marks by 1.5.
 - **Details panel.** A card beside the map that shows in text what the map shows in marks. The arrow picker uses it for the preview and for the full information on landing.
-- **Settings in the URL.** Every setting has a parameter and is left out when it is at its default (the input profile and verbosity are always written): `input`, `verbosity`, `screen=off`, `order`, `motion=off`, `jump`, `scan`, `cursor`, `group`, `view` and `headers` (Milestone 3), `pin`, `debounce`, `hold`, `longhold`, `longholddo`, `presses`, `presseswithin`, `pressesdo`, and `profile` for the name of the profile in use. Values are checked on the way in: numbers are clamped and unknown choices are dropped.
+- **Settings in the URL.** Every setting has a parameter and is left out when it is at its default (the input profile and verbosity are always written): `input`, `verbosity`, `screen=off`, `order`, `motion=off`, `jump`, `scan`, `cursor`, `group`, `view` and `headers` (Milestone 3), `pin`, `debounce`, `hold`, `longhold`, `longholddo`, `presses`, `presseswithin`, `pressesdo`, `presseson` (Milestone 4), and `profile` for the name of the profile in use. Values are checked on the way in: numbers are clamped and unknown choices are dropped.
 
-## 9. Known limits after Milestone 3
+## 9. Known limits after Milestone 4
 
 Still true from Milestones 1 and 2:
 
@@ -347,10 +362,10 @@ Still true from Milestones 1 and 2:
 - **The ArcGIS SDK loads its workers and fonts from Esri's CDN** at run time. The map needs the network even though the data is local. The label on the arrow picker's target is drawn by the SDK, so it is in the SDK's sans-serif font, not Space Grotesk.
 - **Polygon overlap is estimated** from sample points, and polygon neighbors depend on a 5 meter tolerance. Neither has been checked against an exact overlay.
 - **"Where am I" has no nearest street.** No street layer is in any scenario.
-- **Not tested with a real screen reader or real switches yet.** Milestone 3 built the tools for it (the recorder, the task runner and `docs/TESTING.md`), but nobody has listened to the lab. Auto-scan in particular will be chatty with speech. This is the most important open item.
+- **Not tested with a real screen reader or real switches yet.** Milestone 3 built the tools for it (the recorder, the task runner and `docs/TESTING.md`), and Milestone 4 put the lab online so that testers can reach it, but nobody has listened to the lab. Auto-scan in particular will be chatty with speech. This is the most important open item.
 - **The stage is not scanned inside the map canvas.** axe-core passes on every route with the map drawn, but the SDK's own markup is hidden from it.
 - **Switch users reach the menu at set places only**, unless they turn on a press pattern: on a place in reading order (not at the cell level), on an item in the list, after the last arrow or direction in the arrow picker, as the last action in the focus region.
-- **A multi-press pattern delays every press of every input.** The pattern is one setting for all inputs, so with "3 presses within 1 second" on, each arrow key and each switch waits up to 1 second before it acts (section 11.1). A long hold has no such cost, which is one reason it is the suggested pattern. Limiting the pattern to one chosen input would remove the delay from the others; it is not built.
+- **A multi-press pattern delays every press of the input it is set on.** By default that is every input, so with "3 presses within 1 second" on, each arrow key and each switch waits up to 1 second before it acts (section 11.1). Since Milestone 4 the pattern can be set on Space or on Enter alone, and then only that key waits. Only those two keys can be named. A long hold has no such cost, which is one reason it is the suggested pattern.
 - **With hold timing on, a press counts when the key is let go**, not when it goes down, and keyboard auto-repeat is ignored. Holding an arrow key to repeat then does nothing.
 - **Press patterns apply to inputs the mode uses in its current context.** A key with no binding is not timed and cannot start a pattern.
 - **Naming a profile needs typing.** The name field is for keyboard and pointer users. A switch user saves from the menu and gets "Profile 1", "Profile 2".
@@ -359,14 +374,16 @@ Still true from Milestones 1 and 2:
 - **Movement sensitivity is measured when the step starts.** If the view is still moving from the step before, the distance is measured on the old view.
 - **The embedded map shows the menu card only while it is open**, and a profile saved in another mode applies its settings there without changing the mode.
 - **No dark theme.** It is not designed yet (`docs/UI.md`).
-- **Not built yet:** `filter.set`, `filter.clear`; the narrative pages beyond a placeholder; scoring.
+- **Not built yet:** the narrative pages beyond a placeholder; scoring and the compatibility grid.
 
-No longer limits: Escape closing nothing but the stage, multi-press patterns acting on their first presses, input counts that could not be compared, the record limit never being reached, bridge links untested on real data, and `focus.parent` and `focus.child`.
+No longer limits: Escape closing nothing but the stage, multi-press patterns acting on their first presses, input counts that could not be compared, the record limit never being reached, bridge links untested on real data, and `focus.parent` and `focus.child`. Since Milestone 4 also: all decoration being loaded when a stage opens, `filter.set` and `filter.clear` not being built, the benchmark never using zone moves, and a press pattern delaying every input.
 
 New in Milestone 3, measurement:
 
 - **The benchmark is a best case with assumptions.** The tester knows where the target is, never presses wrong, and presses count as instant. Seven tasks, chosen by the builder, are a small sample: several results swing on where the target happens to fall in an order.
-- **The benchmark does not combine zone navigation with a mode.** For a long hop the cheapest real path is often up to the city, across, and in again. The arrow picker's 362 presses in the wells task (section 12.7) is the cost of arrows alone, and understates what the mode with its U and I keys can do.
+- **The zone paths of the benchmark are one family** (section 13.4): up one or more levels, across to the zone the target is in, and down again. A path that goes up, across, down one level and across again at that level before going further down is tried; one that goes up a second time is not.
+- **A filter task picks its filter knowing the target.** The benchmark tries every filter the target passes and keeps the cheapest. A person has to know, or guess, that Well 453 is in Woodside.
+- **Find by name is measured on the field's own logic**, not through key events of a page: the keys are counted by the same counter the field uses, and the browser test checks that the page's count agrees.
 - **The focus region's best case is searched in one family of plans**: resize first, then move along one axis, then the other, then list. A plan that resizes in the middle is not tried. Its stand-in for the service lists features in id order; the real service chooses its own order, so the position of the target in a real list will differ.
 - **A task ends when the target has the focus after an input of the tester's.** Stepping across the target on the way somewhere else ends the task too.
 - **Time in a recording is when text was sent to the live region**, not when a screen reader spoke it. "Replaced before it could be heard" in the summary is an estimate at 180 words a minute.
@@ -386,13 +403,45 @@ New in Milestone 3, modes:
 New in Milestone 3, data:
 
 - **Wells are numbers only.** Their names were left out because most are street addresses (section 12.7), so "Find Well 453" is as good as a wells task gets.
-- **The arrow picker does not scale to a long hop** in a dense layer: about 9 miles is 144 arrows. **Reading order's largest wells cell has 470 wells.**
+- **The arrow picker's arrows alone do not scale to a long hop** in a dense layer: about 9 miles is 144 arrows. With a zone move, a filter or find by name it does (sections 13.3 and 13.4). **Reading order's largest wells cell has 470 wells.**
 - **265 wells are within a meter of another well.** They are announced "at the same spot", but the map draws them on top of each other.
 - **A large layer has no nearest neighbor per compass sector**, so `focus.neighbor`, which no mode binds, has nothing to go on there.
-- **All decoration is loaded when a stage opens**: about 9 MB for the wells scenario. A layer of a hundred thousand features (Building Footprints) would need its decoration split by cell and loaded on demand; nothing does that yet.
 - **A layer used by two scenarios is decorated twice** (cities and districts, for `starter` and `wells`).
 - **The label point of an area whose center of mass is outside it** is found along horizontal lines only. For a thin upright sliver it can be close to an edge, though always inside.
 - **No scenario has lines.** Roads, streams and fault traces (L1 to L3 in the motivation document) need their own structure and are not covered.
+
+New in Milestone 4, hosting:
+
+- **The deployed site has not been seen on GitHub Pages yet.** The build is tested on a stand-in that behaves like it (`scripts/serve-pages.ts`): a sub-path, no fallback page, `404.html`. The real thing needs a push and one setting (README, "Deploying").
+- **The basemap key is checked with one request** to the basemap service's style address. A key that the service accepts there but that cannot load tiles (a key limited to other services) would draw no basemap and show no message. No real key was used in building this, so the accepted path is tested only against a stand-in answer.
+- **The key is in `sessionStorage`, which every page of the same site address can read.** On GitHub Pages that address is `<user>.github.io`, shared by all of that user's project sites. Other projects there could read the key if the same tab went to them.
+- **A browser that blocks storage is never asked for a key**, because it would be asked on every page. It runs without a basemap.
+- **The browser tests are not run by the workflow.** They are run by hand (`npm run test:e2e`, `npm run test:deployed`).
+- **Every address ends in a slash now.** Old addresses without it still work.
+
+New in Milestone 4, loading:
+
+- **A command can take a moment.** A key that needs a file acts when the file is here. "Loading." is said after 0.8 seconds. How that sounds with a screen reader, and whether held-back presses surprise anyone, is not known.
+- **The log has two entries for a command that waited**: `pending` with the input, then the result, deferred. Counts are right, but a reader of a recording has to know.
+- **A region search of a large layer loads many cells**, one for every cell that has a listed well, because the list is made of the snapshot's own facts. **The list mode loads the whole wells layer in the background** (about 4.3 MB, 0.5 MB as sent) to have its lines, and the card says how far it is.
+- **The skeleton of the wells layer is 259 KB**, most of what a wells stage waits for. It holds the three orders of all 5,673 ids. A layer of a hundred thousand features would need that split too.
+- **Only the layer marked `large` is split.** The block groups (499) load whole files, of which `around.json` and `neighbors.json` are several hundred KB each, but only when a command needs them.
+- **`near` parts are the largest files**: up to 880 KB for the densest wells cell. They are loaded only when "Near this place" is opened there.
+- **What is loaded ahead is a guess**: the next and previous place, the cell under the cursor, the places the arrows lead to. A jump elsewhere waits.
+
+New in Milestone 4, find and filter:
+
+- **With a filter on, a step that only the filter made says no distance or direction.** The build step measured the steps of the layer's own orders. Two places that follow each other because the ones between them were filtered out have no measured step, and nothing is computed at run time (AGENTS.md, rule 4). The list says "Well 703" where it would have said "Well 703, 0.2 miles south of the previous".
+- **One filter at a time.** "Domestic wells in Woodside" cannot be asked for.
+- **"In Pacifica" means the zone "Where am I" names**: the smallest zone that holds the label point. 94 wells are in no city, and no city filter finds them.
+- **The filter by distance has four fixed distances per layer** (0.1 to 1 mile for wells, 1 to 10 miles for the others), measured between label points.
+- **In the arrow picker a filter can cut places off**, because arrows lead only to places that pass. The menu then has "Next place in the filter" and "Previous place in the filter", and the mode says so, but that is the layer's order, not arrows.
+- **The wells' types are listed as the county has them**: "Domestic" and "DOMESTIC", "Agriculture" and "Agricultur", and single letters. 3,672 wells are under "Not given".
+- **A filter is not in a settings profile**, because it belongs to one layer of one scenario. It is in the page address.
+- **Find by name takes typing**, so it is for keyboards. It searches the focus layer only, lists 8 results, and the focus region has no field. A switch user narrows with a filter.
+- **The embedded map has the filter in its menu but no filter row and no find field.**
+- **Changing layer or level clears the filter**, which is said ("Filter cleared.").
+- **A cell's place names are of the whole cell**, not of the places that pass. With "in Woodside" on, a cell that holds 4 Woodside wells among many of Redwood City is still announced "Emerald Lake Hills (unincorporated) and Redwood City".
 
 Input counts are in `docs/benchmark.md` (section 12.2). The Milestone 2 table that stood here measured each mode from a different start, so its numbers could not be compared; it is kept at the end of that file as history.
 
@@ -422,12 +471,14 @@ Press timing is treated as an ability, like sight or reach. A press interpreter 
 | Debounce (`debounceMs`) | A press that starts within this time of the end of the last press that counted is dropped. For tremor. | 0 to 2 s |
 | Long hold (`longHoldMs`, `longHoldCommand`) | A press held this long runs the mapped command, once, at that moment, instead of its normal action. | 0 to 5 s |
 | Several presses (`multiCount`, `multiWindowMs`, `multiCommand`) | This many presses of one input inside the window run the mapped command, and nothing else. While it is on, a press waits for the window to close before it acts. | 2 to 5 presses in 0.3 to 5 s |
+| Several presses count on (`multiInput`, Milestone 4) | The input the pattern is made on: every input, Space (switch 1) only, or Enter (switch 2) only. Only that input waits for the window. | `any`, `switch1`, `switch2` |
 
 - **Commands a pattern can run:** open the menu, leave the map, describe, where am I, pause or resume scanning, help.
 - **The suggested pattern is a long hold of 1 second for "open the menu"** (`longHoldCommand` defaults to `menu.open`; `longHoldMs` defaults to 0, which is off). It gives every profile one way into the menu from anywhere, and so gives switch users a way out of the stage.
 - **Order of the checks:** debounce first, then hold duration, then patterns. Debounce is measured per input, from the end of the last press that counted, so a press that was too short does not hold back the next one.
 - **When timing is on, a press is decided when the key is let go** if hold duration or long hold is in use, so a long hold does not also run the normal action. With all timing off, every key down is a press at once, as in Milestone 1.
 - **A multi-press pattern holds presses back** (Milestone 3). The window opens at the first press of an input. If the pattern completes inside the window, only the pattern's command runs: the presses that made it up never act. If the window closes first, the presses that were held back act then, each once, in the order they were made (two presses that fall short of a three-press pattern are two actions). A press after the window starts a new window. Each input has its own window. With no pattern on, presses act at once, as before. The Press timing page says the cost plainly: turning the pattern on announces "Each press now waits up to 1 second before it acts, to see if more presses follow", and the row "Delay this adds to each press" shows it.
+- **A pattern can be limited to one input** (Milestone 4). With the pattern on every input, which is still the default, each arrow key and each switch waits for the window. Set on one named input, only that input waits and only it can make the pattern; every other input acts at once, key repeat included, and a press of another input between two presses of the pattern does not break it. The named inputs are the two switch keys, Space and Enter, under every input profile: with two switches that is "only the select switch", with a keyboard "only Enter", and with one switch (where either key is the switch) it gives one key that acts at once and one that makes the pattern. Hold duration, debounce and the long hold still apply to every input. The Press timing page has the row "Several presses count on", says who waits when it changes ("Each press of Enter (switch 2) now waits up to 1 second before it acts, to see if more presses follow. Every other input acts at once."), and shows it on the row "Delay this adds to each press". The setting is in profiles and in the address (`presseson`). In the code the interpreter's `down()` takes a third argument, whether the pattern applies to this press (`patternApplies` in `src/session/settings.ts`).
 - **The auto-scan stands still while a press is held back** (`Scanner.hold`), so the press acts on the item it was made on, not on the item the scan would have reached a second later.
 - **Escape is not timed.** It acts at once, and drops presses that were being held back.
 - **Honest counts.** A command run by a pattern is logged with the pattern's name and its number of presses, and `inputCount()` counts every press of a multi-press pattern. A dropped press is logged in `registry.ignored` with its reason (`debounce` or `too-short`). `inputCount()` counts commands that came from a physical input; `pressCount()` adds the dropped presses. The lab probe (`window.__lab`) gives both.
@@ -435,7 +486,7 @@ Press timing is treated as an ability, like sight or reach. A press interpreter 
 
 ### 11.2 One settings object
 
-Every stage setting is one object (`Settings` in `src/session/settings.ts`): input profile, verbosity, screen off, order, map motion, the long-move share, the scan time, cursor size, the limit for two-step arrows (`arrowGroupOver`, Milestone 3), the list mode's view and headers (`listView`, `listGroups`, Milestone 3), pinned commands, and the seven press timing values. `sanitizeSettings()` makes any input into valid settings (numbers clamped, unknown choices replaced by the default), and it is used for the URL, for stored profiles and for every change.
+Every stage setting is one object (`Settings` in `src/session/settings.ts`): input profile, verbosity, screen off, order, map motion, the long-move share, the scan time, cursor size, the limit for two-step arrows (`arrowGroupOver`, Milestone 3), the list mode's view and headers (`listView`, `listGroups`, Milestone 3), pinned commands, and the eight press timing values. `sanitizeSettings()` makes any input into valid settings (numbers clamped, unknown choices replaced by the default), and it is used for the URL, for stored profiles and for every change.
 
 All of it can be changed from the command menu's Settings and Press timing pages with any input profile. The stage bar keeps quick controls for the input profile, verbosity, screen off and scan speed.
 
@@ -532,7 +583,7 @@ The county Wells layer has 5,673 points, over the service's limit of 2,000 featu
 - Bridges (section 4, adjacency) are first tried from the natural neighbor links that were trimmed as too long, shortest first. The shortest link out of any group of points is always a Delaunay edge, so these are the right candidates, and the search over all pairs has nothing left to do.
 - Points at the same spot are bridged directly. 265 wells are within a meter of an earlier well (one spot has 28). The triangulation leaves such points out, and the old code then searched all pairs once for each of them. This was most of the 10 minutes.
 
-**Decoration size.** `neighbors.json` came out at 3.9 MB, over the limit of "a few MB" (the script warns over 3 MB). It was not shipped like that. A layer marked `large` in the catalog now gets no nearest neighbor per compass sector (`sectors` is empty and the file says `sectorsOmitted`): finding them was the slowest step left, and no mode has moved by them since Milestone 2. The arrow picker's `adjacent` links are complete. Sizes now, uncompressed: `around.json` 2.65 MB, `order.json` 1.88 MB, `neighbors.json` 1.74 MB, `index.json` 1.06 MB, the rest under 1 MB each; about 9 MB for the scenario, and about 1.2 MB gzipped. A test keeps every decoration file of the scenario under 3 MB. All of it is loaded when the stage opens, which takes 2 to 3.5 seconds on a laptop.
+**Decoration size.** `neighbors.json` came out at 3.9 MB, over the limit of "a few MB" (the script warns over 3 MB). It was not shipped like that. A layer marked `large` in the catalog now gets no nearest neighbor per compass sector (`sectors` is empty and the file says `sectorsOmitted`): finding them was the slowest step left, and no mode has moved by them since Milestone 2. The arrow picker's `adjacent` links are complete. Sizes now, uncompressed: `around.json` 2.65 MB, `order.json` 1.88 MB, `neighbors.json` 1.74 MB, `index.json` 1.06 MB, the rest under 1 MB each; about 9 MB for the scenario, and about 1.2 MB gzipped. A test keeps every decoration file of the scenario under 3 MB. All of it was loaded when the stage opened, which took 2 to 3.5 seconds on a laptop; since Milestone 4 the layer is split by cell and loaded as it is needed (section 13.2).
 
 **The focus region hits the real record limit.** A region 40 miles wide over the county holds almost every well. The live service returns 2,000 features and `exceededTransferLimit`. The mode then asks the service for the count alone, and says:
 
@@ -565,20 +616,184 @@ That is the text from a live query on 2026-11-24 (`LIVE=1 npx playwright test te
 - **The wells' `Name` and four more fields were left out**, not only `APN` (section 12.7).
 - **`AGENTS.md` rule 5 and rule 6 were reworded** to match the new Escape behavior, which the brief asked for and the old wording ruled out.
 
-## 13. Proposed Milestone 4
+## 13. Milestone 4: what was built
 
-In order of what would teach the most.
+Milestone 4 exists mostly to make testing with real people possible: the site goes online, and the biggest problems testers would hit are fixed first. It replaced the proposal that stood here.
 
-1. **Run the test sessions, and fix what they find.** Everything else on this list is a guess until someone has used the lab with VoiceOver, NVDA and a real switch. `docs/TESTING.md` and the recorder are ready. Expect work on announcement length, on repeated text, and on auto-scan talking over itself. One change is likely enough to plan for now: a scan that gives an item more time when more was said about it, instead of the same time for every item.
-2. **Find and filter** (`filter.set`, `filter.clear`, the last two commands of the vocabulary). Type a few letters or a number and the layer narrows to what matches; a filter by attribute does the same for "domestic wells only". For a keyboard user this is the cheapest way to a known target, and it is the missing answer to large layers: every mode then moves through tens of features instead of thousands. Switch users would need an on-screen keyboard that scans, which is a design question of its own.
-3. **Benchmark paths that use zone navigation**, so the arrow picker and reading order are measured with their U and I keys (section 9). Small, and it changes the picture for long hops.
-4. **The compatibility grid and scoring page**, once there are real sessions. The benchmark gives the best case per mode and input; the sessions give what people needed. The grid should show both and say which is which.
-5. **Radar sweep mode**: a bearing sweeps around the focus and announces neighbors as it passes them, with adjustable speed and pause. It can reuse the scan timer and the `adjacent` links, and the two-step groups are half of it already.
-6. **A scenario with lines** (County Roads or Streams). No mode has a structure for lines: their order, what "next to" means along and across them, and what a label point is. This is the largest gap in data types.
-7. **Decoration loaded by cell**, for a layer of a hundred thousand features (Building Footprints). Today everything is loaded when a stage opens.
-8. **A press pattern for one chosen input**, so a multi-press pattern stops delaying every other key.
-9. **A dark theme**, once it is designed. The focus standard already works on dark ground.
-10. **The narrative pages**, which are still placeholders.
+1. **Hosting without a key in the code** (13.1).
+2. **Decoration loaded when it is needed**, and the wells layer split by cell (13.2).
+3. **Find and filter**: `filter.set`, `filter.clear` and find by name (13.3).
+4. **Benchmark paths that use zone moves** (13.4).
+5. **A press pattern limited to one input** (13.5, section 11.1).
+6. **Ready for the first test sessions** (13.6).
+7. **Changes that were not in the brief** (13.7).
 
-Questions for the owner before some of these: whether the lab should be hosted somewhere testers can reach without running it (it is static, so any host that serves `index.html` for unknown paths will do, but that makes it public); and whether the wells should get their names back (section 12.7).
+### 13.1 Hosting without a key in the code
 
+The site is public on GitHub Pages. The ArcGIS basemap key is in no file of the repository, the build output or the deployed site.
+
+- **The build-time key is gone.** `VITE_ARCGIS_API_KEY` and `.env.local.example` were removed. No setting is read from the build environment except the base path.
+- **The key form.** The first page a visitor opens shows a labeled field, "Use this key" and "Continue without basemap" (`src/pages/key.ts`). The page that was asked for is shown after the choice, at the same address. It is a plain form on purpose; it is a stopgap.
+- **Storage.** The choice is kept in the tab's `sessionStorage` (`map-lab.basemap.v1`, `src/site/basemap-key.ts`): a key, or "none". So the form shows once per visit. The key is not a setting, so it is in no settings object, no profile, no address, no recording and no saved file, and nothing logs it. A test checks each of these.
+- **Changing or removing it.** Every footer has a link to `/basemap-key/`, which returns to the page it was opened from (only to an address inside the site). On a stage, Settings in the command menu has the row "Basemap key", with "Enter a key" or "Change the key", and "Remove the key", which takes the basemap off the map at once. The key is typed on the key page, because a menu cannot take text.
+- **Without a key the site works.** The map draws the county layers on the plain background, as it could before. Every mode, the menu, recording and the tasks are the same.
+- **A bad key.** Before the map is given a key, the basemap service is asked once whether it accepts it (`checkBasemapKey`, the style address of `arcgis/light-gray`). A key it refuses is removed and never reaches the map, so the map cannot fail on it; a plain message is shown under the map and announced after what was said last. If the service does not answer, the map goes on without a basemap and the key is kept for the next page. Error text that is logged has the key taken out of it.
+- **A sub-path.** GitHub Pages serves a project at `/<repository>/`. Every address goes through `src/site/paths.ts` (`href`, `modeUrl`, `stageUrl`, `DATA_ROOT`), which adds the base Vite was built with (`BASE_PATH`, set by the workflow; `/` locally).
+- **Deep links.** GitHub Pages serves files and has no fallback page. Two things were possible: the usual `404.html` that redirects, or pages that exist. Every link in this site is a full page load, so a redirect would have been taken on every navigation, with a "not found" status each time. So the build writes an `index.html` into a folder for every route (`vite.config.ts`, from the list in `src/site/routes.ts`), and `404.html` as one more copy for anything else: the site opens there too and shows the page, or "Page not found". Addresses end in a slash, which is the form such a host serves without a redirect; an address without it is completed in the address bar.
+- **The workflow** (`.github/workflows/pages.yml`) runs lint, the type check, the unit tests and the build on every push, and deploys `main`. The browser tests are not run there: many wait for the map to draw, which hosted runners cannot be relied on for, and it could not be tried from here.
+- **A key cannot ship by accident.** `npm run build` ends with `scripts/check-build.ts`, which reads every text file of the output and fails on a key-shaped string (`AAPK` or `AAPT` and 28 or more characters), on the old variable's name, and on the value of any variable in a local `.env` file. It names the file, never the match.
+- **Public-site basics.** `<meta name="robots" content="noindex">`. The personal-project footer is on every page; on the stage it closes the side column, so it takes no height from the map. No analytics. Browser tests check that pages ask no one else for anything, and that a stage with the map drawn and no key asks only the ArcGIS SDK's own addresses and never the basemap service.
+- **Tested as deployed.** `npm run test:deployed` builds for `/AccessGIS/` and tests on `scripts/serve-pages.ts`, a small server that behaves like GitHub Pages: a sub-path, folders served from their `index.html`, `404.html` with status 404 for the rest, text sent gzipped.
+
+### 13.2 Decoration loaded when it is needed
+
+A stage used to load every decoration file of its scenario before it said anything.
+
+**The manifest.** `public/data/scenarios/<id>.json` is the one file a page reads first: the scenario's layers, their folders, counts, extents and source facts (so the attribution is shown at once). Everything else waits.
+
+**Files on demand.** `src/data/store.ts` loads a file the first time something needs it and merges it into the same `LayerData` the modes have always read (`layer.context.features[id]`), so reading stays synchronous. A need is a kind of fact about some features of a layer:
+
+| Kind | A small layer | A split layer |
+| --- | --- | --- |
+| `order` | `order.json` | `order.json`, a skeleton |
+| `core` (name, place, attributes, city and district, the steps of each order) | `index.json`, `context.json` | `cells/<cell>.json` |
+| `containment`, `hierarchy` | `containment.json`, `hierarchy.json` | in `cells/<cell>.json` |
+| `neighbors` | `neighbors.json` | `cells/<cell>.neighbors.json` |
+| `around` | `around.json` | `cells/<cell>.around.json` |
+| `near` | `near.json` | `cells/<cell>.near.json` |
+| `salience`, `filters` | `salience.json`, `filters.json` | the same |
+| `names` | `index.json` | `names.json` |
+
+**Split by cell.** A layer marked `large` (wells) is written by cell, using the cells `order.json` already had. The skeleton keeps the grid, the cells and the three orders of ids, and adds the city or district of every feature (`zones`), so that a list of the layer has its headers at once. It leaves out the per-feature entries and the steps, which are in the cell parts. Wells: 86 cells, four parts each; the largest part of a well's own facts is 330 KB.
+
+**What a command reads.** `src/data/needs.ts` says, for each core command, which facts it reads; a mode adds its own with `needs` and `focusNeeds`. A function there never loads anything and never fails on data that has not arrived: it names what it can tell from what is loaded so far, and the store asks again after each load. So "the parent of this place" is first a need for the place's hierarchy entry and, on the next round, for the parent itself; and the arrow picker's "a place and the places its arrows lead to" is first the place's links.
+
+**Waiting.** Section 2 (command results) and section 3 say how a command waits. In short: with its data loaded a command runs at once, exactly as before; otherwise it is logged as `pending`, runs when the data is here, and later presses queue behind it in order.
+
+**What each mode needs to say where it starts:**
+
+| Mode | Files before the first announcement |
+| --- | --- |
+| Reading order, focus region | The manifest and the layer's `order.json`. Cells are announced from the order alone. |
+| List | Those, and the first item's facts (one cell part, or `index.json` and `context.json`). The rest of the list of a large layer is loaded after the announcement, in the list's order, four cells at a time; the card says "Loading the list: 1,200 of 5,673 lines so far." Each line carries its own number, so the numbers are right while lines are missing. |
+| Arrow picker | Those, the place's links, and the facts of the places they lead to. |
+
+**Ahead of time.** After each result the next steps are loaded in the background: the next and previous place where the mode has keys for them, the cell under the cursor in reading order, the places the arrows lead to in the arrow picker.
+
+**The proof that nothing is missed.** A unit test plays the same keys on every mode twice, once with everything loaded first and once loaded on demand, in all three scenarios, and requires the same announcements (`tests/unit/loading.test.ts`). It found one fault: the focus region said "Searching." for any waiting command.
+
+**Before and after.** Measured by `tests/deployed/loading.spec.ts` on the built site, served gzipped as GitHub Pages serves it, with the map off so that only decoration is counted. "Slow" is a connection of 10 megabits a second with 40 ms to the server. The ranges are over the four modes.
+
+| | Before | After |
+| --- | --- | --- |
+| Starter: files before the first announcement | 54 | 2 to 6 |
+| Starter: their size, and as sent | 537 KB, 91 KB | 20 to 59 KB, 4 to 10 KB |
+| Starter: time to the first announcement, this machine | 124 to 180 ms | 109 to 166 ms |
+| Starter: the same, slow connection | 702 to 710 ms | 331 to 393 ms |
+| Wells: files before the first announcement | 27 | 2 to 5 |
+| Wells: their size, and as sent | 9,127 KB, 1,222 KB | 259 to 287 KB, 63 to 67 KB |
+| Wells: time to the first announcement, this machine | 245 to 430 ms | 101 to 163 ms |
+| Wells: the same, slow connection | 1,301 to 1,492 ms | 397 to 534 ms |
+
+The test now fails if a stage asks for more than 8 files, 400 KB (100 KB for starter) or 100 KB as sent before it speaks.
+
+### 13.3 Find and filter
+
+The benchmark showed that on a large layer every mode is slow over a long distance. The answer is to narrow the set first, or to name the place.
+
+**What a filter is.** One of three (`FilterSpec` in `src/commands/types.ts`): the features with one value of an attribute ("type Domestic"), the features in one zone ("in Pacifica"), or the features within a distance of one feature ("within 1 mile of Well 453").
+
+**Worked out in the build step.** `filters.json` lists every value of a layer's filter fields (`filterFields` in the catalog: the wells' Type, the libraries' City, the zip points' post office and type) and every zone of the layers above it (the layers it is a child of in the scenario's hierarchy, and for points the city and district layers), each with the ids of its features. A feature is in the zone that containment calls its primary one. `near.json` lists, for each feature, the features within the largest of four distances, nearest first, and how many are within each. So setting a filter is a lookup, and nothing spatial is computed at run time.
+
+**What it changes.** `session.sequence()` is the order of the features that pass: fewer cells, fewer rows, a shorter list. `session.hop()` gives the distance and direction of a step only when the build step measured it, that is, when the two places follow each other in the layer's own order. Every mode then moves through the filtered layer:
+
+- **Reading order** has only the cells with a place that passes, counted as filtered ("Filter: in Pacifica, 46 of 5,673 wells. Cell 1 of 3: Pacifica. 35 wells.").
+- **The list** has only those lines, numbered from 1.
+- **The arrow picker** draws only the arrows to places that pass. The places that pass may then not all be joined, so its menu gets "Next place in the filter" and "Previous place in the filter", and the mode says so when arrows alone do not reach everything.
+- **The focus region** lists only what passes ("12 wells type Domestic: ...").
+
+**What is said.** "Filter: in Pacifica, 46 of 5,673 wells." and then where the focus is. The focus stays where it is when that place passes; otherwise it goes to the first place that does. "Filter cleared. 5,673 wells." A filter belongs to one layer: changing layer or level takes it off, and says "Filter cleared." first. A mode entered with a filter on says it in its first sentence.
+
+**Chosen from lists, never typed.** The command menu's Filter page lists "Clear the filter" (when one is on), "By type", "In a city or community", "In a supervisor district" and "Near this place". Each opens a list of values with how many features each holds. A list of more than 12 values is chosen from in two steps, a group and then a value, as the arrow picker does with directions and arrows: the 45 cities are 7 groups of at most 7, each named by its first and last value ("Atherton to Country Club Park (unincorporated): 7 values, 751 wells"). The groups are cut to about the same size, about as many groups as values in a group, so neither step is long. A unit test sets a filter with two switches only.
+
+**Always in sight, said on request.** The stage's side column starts with the filter ("in Woodside, 108 of 5,673 wells.") and a "Clear the filter" button, which runs `filter.clear`. The overview (O) says the filter first, and the menu's Filter row shows it.
+
+**In the address.** `filter=zone:cities:47`, `filter=attr:Type:Domestic`, `filter=near:453:805`. The stage keeps it in step, with `layer` when the layer is not the scenario's usual one. So a reload, another mode and a shared link keep the filter, and a task started while a filter is on starts filtered.
+
+**Find by name** (`src/find/find.ts`, `src/stage/find-card.ts`). A labeled text field with a list of suggestions, built to the ARIA combobox pattern: `role="combobox"` with `aria-expanded`, `aria-controls`, `aria-autocomplete="list"` and `aria-activedescendant`; the list is a `listbox` of `option`s. The first result is picked as you type. Up and Down pick another, Enter goes to it, and focus returns to the map. Escape closes the results, then goes back to the map; it never leaves the stage from the field. Slash on the map, or "Find by name" in the menu, moves to the field (`find.open`). Choosing a result runs `focus.jumpTo`, logged with the input `find` and the number of keys the search took. A whole name ranks first, then a whole word of it, then the start of the name, the start of a word, and anywhere: "453" finds "Well 453" before "Well 4530". With a filter on it finds only what passes. A large layer's names are one file (`names.json`, 106 KB), loaded when the field is first used. Reading order and the arrow picker now expose `focus.jumpTo`; the focus region has no place in focus, so its field is off and says why.
+
+**How they compare** (`docs/benchmark.md`, Well 1251 in Half Moon Bay to Well 453 in Woodside):
+
+| Mode | Keyboard: plain | with a filter | with find | Two switches: plain | with a filter | One switch: plain | with a filter |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Focus region | 27 | 32 | no field | 35 | 56 | 13.5 s | 43.5 s |
+| Reading order (reading order) | 32 | 37 | 5 | 33 | 48 | 45 s | 64.5 s |
+| List (reading order) | 78 | 38 | 5 | 199 | 49 | 118.5 s | 66 s |
+| List (snake) | 34 | 28 | 5 | 37 | 37 | 46.5 s | 42 s |
+| Arrow picker | 362 | 33 | 5 | 421 | 52 | 402 s | 61.5 s |
+
+- **Find by name is 5 presses whatever the mode**: Slash, "453", Enter.
+- **A filter costs about a dozen presses to set**, so it pays where the plain path is long: the arrow picker falls from 362 presses to 33, and the list from 78 to 38. Where the plain path was already short (reading order's cells, the focus region) the filter costs more than it saves for this target, because Woodside still has 108 wells.
+- **With a filter the modes are close to each other**, which they were not before.
+
+### 13.4 Benchmark paths that use zone moves
+
+The benchmark was a best case that never used `focus.parent` and `focus.child`. It now also searches paths that do, in the modes that expose them (reading order and the arrow picker): up one level, two levels and so on, across to the zone the target is in by the mode's own moves on that level's layer, and down again level by level, moving at each level to the zone or place that leads to the target. Every such plan is played on the real mode and the cheapest is kept, which is the plain path where zones do not help. Up and in are U and I on a keyboard and rows of the command menu with switches, so with switches each costs opening the menu and moving to the row.
+
+`docs/benchmark.md` has both numbers for every task, and the zone paths that won. For the wells task:
+
+| Mode | Keyboard: without, with | Two switches | One switch time |
+| --- | --- | --- | --- |
+| Reading order (reading order) | 32, 31 | 33, 33 | 45 s, 45 s |
+| Reading order (Hilbert) | 39, 30 | 135, 114 | 198 s, 160.5 s |
+| Arrow picker | 362, 31 | 421, 60 | 402 s, 70.5 s |
+
+- **The arrow picker's long hop is solved by zones**: up to Half Moon Bay, two arrows across the cities to Woodside, in, and seven arrows. 362 presses become 31.
+- **On the small layers zones rarely help.** Three of the thirty rows of the six starter tasks get shorter, each for the keyboard only.
+- **With switches the menu is the cost.** In reading order "Go up" and "Go inside" are the sixth and seventh rows of the menu, so with two switches a zone move is 7 presses or more. Pinning them would bring that down; the benchmark uses the default settings.
+
+### 13.5 A press pattern limited to one input
+
+Section 11.1. The setting is `multiInput`.
+
+### 13.6 Ready for the first test sessions
+
+- **`docs/TESTING.md`** is written for the hosted site: its address, the key form, the "Loading." a tester may hear, the three wells tasks (plain, with a filter, with find), what to note about filter and find, and how to send a session back: save the two files and email them. Nothing uploads.
+- **Recording and export on a deployed build, in three browsers.** `tests/deployed/session.spec.ts` walks the script on the built site in Chromium, Firefox and WebKit, which is Safari's engine: the key form, a stage from a recording link, a task run to its end, a note, a change of mode, find by name, stopping, saving the JSON and the summary, and discarding. It reads the saved files, and checks that the page made no request but plain reads of the site's own files. All three pass. A second test opens a stage with the map on in each: the mode works whether or not that browser can draw the map there.
+- **Not done:** the walk on the real hosted site, which waits for the first deploy, and a real Safari, as opposed to WebKit.
+
+### 13.7 Changes that were not in the brief
+
+- **Every address ends in a slash**, because of how a static host serves folders (13.1).
+- **`AGENTS.md`: the "Secrets" line** named the build-time key. It now describes the visitor's key.
+- **The key field is a password field**, so a key is not shown while it is typed or shared on a screen.
+- **The stage footer is in the side column.** Under the map it took 50 pixels from the map, which changed the map's scale.
+- **A log entry can be `pending` for data, followed by a deferred result** (section 2). Counts are unchanged; readers of the log see one more shape.
+- **The focus region no longer says "Searching." for a command that only waits for data.**
+- **Data requests are marked high priority**, so that a command's file is fetched before the map's own code and tiles.
+- **Zone filters are limited to layers above the layer.** A census tract is not offered "in a block group".
+- **The wells' filter distances are 0.1 to 1 mile**, not up to 2: at 2 miles the "near" files came to 12 MB.
+- **`find.open`** is a new core command. The brief named find by name and `focus.jumpTo`; getting to the field from the map needed a command, because no input may be handled without one.
+- **The benchmark got two tasks**, `large-layer-filter` and `large-layer-find`, with the start and target of `large-layer`, so the three can be compared.
+
+## 14. Proposed Milestone 5
+
+Already planned, once there are real sessions:
+
+1. **Fixes from the first test sessions.** Expect work on announcement length, on text that is said twice or not at all, and on auto-scan talking over itself. Two things to listen for that are new: how "Loading." and held-back presses feel, and whether find by name reads well in VoiceOver and NVDA (which differ on `aria-activedescendant`).
+2. **The compatibility grid and scoring page.** The benchmark gives the best case for each mode and input, now with and without zone moves, a filter and find; the sessions will give what people needed. The grid should show both and say which is which.
+3. **The narrative pages**, which are still placeholders.
+
+Proposed in addition, in the order of what the sessions are most likely to ask for:
+
+4. **Distance and direction for filtered steps.** With a filter on, a step that only the filter made says neither, because nothing spatial is computed at run time. Two ways to give it back: allow that one computation at run time, from the two label points, in a data module and not in a phrase (a change to AGENTS.md rule 4, so the owner's call); or measure every pair inside each zone in the build step, which covers zone filters only.
+5. **Two filters at once** ("domestic wells in Woodside"), and the filter by distance ordered nearest first, with the distance from the center said.
+6. **A way to type with switches**: a scanning keyboard for find by name, which would give switch users the 5-press path.
+7. **Zone moves that cost less with switches**: "Go up" and "Go inside" as stops of their own, or pinned by default in the modes that have them. The benchmark shows the menu is most of their cost.
+8. **A scan that gives an item more time when more was said about it**, instead of the same time for every item.
+9. **Split every layer over a size by cell**, and split the skeleton too, for a layer of a hundred thousand features (Building Footprints).
+10. **Run the browser tests in the workflow**, once it is known which of them a hosted runner can draw.
+
+Later: the radar sweep mode, a scenario with line features, a dark theme.
+
+Questions for the owner: whether testers bring their own key or get a shared one restricted to the site's address; whether the lab should move to its own site address, so that the key's `sessionStorage` is not shared with the owner's other GitHub Pages projects; and whether the wells should get their names back, which would make find by name a far better test than "Well 453".

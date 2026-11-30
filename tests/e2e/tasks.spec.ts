@@ -1,7 +1,8 @@
 // One task per mode and input profile: reach Belmont Library, starting from where the mode
 // starts. Each test acts on what the mode announces, and logs how many inputs it took.
 
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 import {
   Presser,
   arrowRoute,

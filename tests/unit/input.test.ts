@@ -359,6 +359,53 @@ describe('press timing interpreter', () => {
     expect(kinds(events)).toEqual(['long-hold', 'press']);
   });
 
+  it('a pattern limited to one input: the other inputs act at once, repeats included', () => {
+    const { events, presses } = make({ multiCount: 3, multiWindowMs: 1000 });
+    // The pattern is set on the select switch. The move switch is not held back.
+    presses.down('switch1', false, false);
+    presses.up('switch1');
+    presses.down('switch1', false, false);
+    presses.down('switch1', true, false);
+    presses.up('switch1');
+    expect(kinds(events)).toEqual(['press', 'press', 'press']);
+    expect(presses.waiting).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    // The select switch waits for its window, and makes the pattern.
+    presses.down('switch2', false, true);
+    presses.up('switch2');
+    expect(kinds(events)).toEqual(['press', 'press', 'press', 'waiting']);
+    expect(presses.waiting).toBe(true);
+    // A press of the other switch in the meantime still acts at once, and is not counted
+    // toward the pattern.
+    presses.down('switch1', false, false);
+    presses.up('switch1');
+    expect(kinds(events).at(-1)).toBe('press');
+    presses.down('switch2', false, true);
+    presses.up('switch2');
+    presses.down('switch2', false, true);
+    presses.up('switch2');
+    expect(events.at(-1)).toMatchObject({ kind: 'pattern', pattern: 'multi-press', presses: 3 });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a pattern limited to one input keeps the other timing settings for every input', () => {
+    const { events, presses, tap } = make({ multiCount: 2, multiWindowMs: 1000, holdMs: 200 });
+    // Too short a press is dropped on any input, in the pattern or not.
+    presses.down('switch1', false, false);
+    vi.advanceTimersByTime(50);
+    presses.up('switch1');
+    expect(kinds(events)).toEqual(['too-short']);
+    // Long enough: the input outside the pattern acts when it is let go, with no window.
+    presses.down('switch1', false, false);
+    vi.advanceTimersByTime(250);
+    presses.up('switch1');
+    expect(kinds(events)).toEqual(['too-short', 'press']);
+    tap('switch2', 250);
+    expect(kinds(events)).toEqual(['too-short', 'press', 'waiting']);
+    vi.advanceTimersByTime(1000);
+    expect(kinds(events)).toEqual(['too-short', 'press', 'waiting', 'press']);
+  });
+
   it('a completed pattern runs only its command: the presses that made it up never act', () => {
     const { events, tap } = make({ multiCount: 3, multiWindowMs: 1000, multiCommand: 'mode.exit' });
     tap('switch1');
@@ -548,6 +595,101 @@ describe('press timing in a mode', () => {
     expect(log()).toHaveLength(2);
   });
 
+  it('a pattern on the select switch only: the move switch acts at once, select waits', async () => {
+    h = await makeHarness({
+      profile: 'switch2',
+      multiCount: 2,
+      multiWindowMs: 1000,
+      multiCommand: 'mode.help',
+      multiInput: 'switch2',
+    });
+    vi.useFakeTimers();
+    h.manager.enter(createReadingOrderMode());
+    // Switch 1 (Space) moves from cell to cell with no delay, however fast it is pressed.
+    tap(' ');
+    tap(' ');
+    tap(' ');
+    expect(log().map((e) => e.command)).toEqual(['cell.next', 'cell.next', 'cell.next']);
+    expect(vi.getTimerCount()).toBe(0);
+    // Switch 2 (Enter) waits for its window, then goes into the cell.
+    tap('Enter');
+    expect(log()).toHaveLength(3);
+    // The window opened when the switch went down, 30 ms ago.
+    vi.advanceTimersByTime(969);
+    expect(log()).toHaveLength(3);
+    vi.advanceTimersByTime(1);
+    expect(lastEntry().command).toBe('cell.enter');
+    // Two presses of switch 2 make the pattern. A press of switch 1 between them acts at
+    // once and does not break it.
+    tap('Enter');
+    tap(' ');
+    expect(lastEntry().command).toBe('focus.next');
+    tap('Enter');
+    expect(lastEntry()).toMatchObject({
+      command: 'mode.help',
+      source: { input: 'switch2', pattern: 'multi-press', presses: 2 },
+    });
+    // 3 moves, 1 select, then 2 presses in the pattern and 1 move: every press is counted.
+    expect(h.ctx.registry.inputCount()).toBe(7);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a pattern on Enter only leaves the keyboard's other keys alone, key repeat included", async () => {
+    h = await makeHarness({
+      profile: 'keyboard',
+      multiCount: 3,
+      multiWindowMs: 1000,
+      multiInput: 'switch2',
+    });
+    vi.useFakeTimers();
+    h.manager.enter(createReadingOrderMode());
+    h.press('ArrowRight');
+    h.press('ArrowRight', { repeat: true });
+    h.press('ArrowRight', { repeat: true });
+    h.release('ArrowRight');
+    expect(log().map((e) => e.command)).toEqual(['cell.next', 'cell.next', 'cell.next']);
+    h.press('w');
+    expect(log()).toHaveLength(4);
+    tap('Enter');
+    expect(log()).toHaveLength(4);
+    vi.advanceTimersByTime(1000);
+    expect(lastEntry().command).toBe('cell.enter');
+    // Set on every input again, an arrow key waits like the rest.
+    h.ctx.settings.set({ multiInput: 'any' });
+    tap('ArrowRight');
+    const before = log().length;
+    vi.advanceTimersByTime(969);
+    expect(log()).toHaveLength(before);
+    vi.advanceTimersByTime(1);
+    expect(log()).toHaveLength(before + 1);
+  });
+
+  it('one switch with the pattern on Enter: Space is the switch with no delay, Enter makes the pattern', async () => {
+    h = await makeHarness({
+      profile: 'switch1',
+      scanMs: 500,
+      multiCount: 2,
+      multiWindowMs: 1000,
+      multiCommand: 'scan.toggle',
+      multiInput: 'switch2',
+    });
+    vi.useFakeTimers();
+    h.manager.enter(createReadingOrderMode());
+    vi.advanceTimersByTime(1000);
+    expect(lastResult()).toMatchObject({ kind: 'cell', cell: { index: 2 } });
+    // Space goes into the cell at once: the scan was not held, and nothing waited.
+    tap(' ');
+    expect(lastEntry().command).toBe('cell.enter');
+    // Enter twice pauses the scan.
+    tap('Enter');
+    tap('Enter');
+    expect(lastEntry()).toMatchObject({
+      command: 'scan.toggle',
+      result: { action: 'paused' },
+      source: { pattern: 'multi-press', presses: 2 },
+    });
+  });
+
   it('one switch: the scan stands still while a press is held back, so it acts on the item it was made on', async () => {
     h = await makeHarness({ profile: 'switch1', scanMs: 500, multiCount: 2, multiWindowMs: 1000 });
     vi.useFakeTimers();
@@ -646,6 +788,9 @@ describe('command menu', () => {
       'up',
       'into',
       'layer',
+      // (M4) Narrow the layer, and find a place by name.
+      'filter',
+      'find',
       'settings',
       'help',
       'close',
@@ -659,6 +804,8 @@ describe('command menu', () => {
       'Go up to the zone this is in',
       'Go inside this zone',
       'Change layer',
+      'Filter',
+      'Find by name',
       'Settings',
       'Help',
       'Close the menu',
@@ -670,14 +817,14 @@ describe('command menu', () => {
     await atBelmont();
     h.press('m');
     expect(lastResult()).toMatchObject({ kind: 'menu', action: 'opened' });
-    expect(h.lastSaid()).toBe('Command menu. Describe. 1 of 11.');
+    expect(h.lastSaid()).toBe('Command menu. Describe. 1 of 13.');
     // While the menu is open the mode's own keys are the menu's.
     h.press('ArrowRight');
     expect(lastEntry().command).toBe('menu.next');
-    expect(h.lastSaid()).toBe('Where am I. 2 of 11.');
+    expect(h.lastSaid()).toBe('Where am I. 2 of 13.');
     h.press('ArrowUp');
     h.press('ArrowUp');
-    expect(h.lastSaid()).toBe('Leave the stage. 11 of 11.');
+    expect(h.lastSaid()).toBe('Leave the stage. 13 of 13.');
     h.press('ArrowDown');
     h.press('ArrowDown');
     h.press('Enter');
@@ -923,6 +1070,25 @@ describe('command menu', () => {
       expect(h.lastSaid()).toBe(said);
     }
     // The delay a pattern adds is also a row of its own, shown and said.
+    // The pattern can be set on one input, and the page says who then waits.
+    expect(menu().items.find((i) => i.id === 'presses-on')).toMatchObject({
+      label: 'Several presses count on',
+      value: 'Every input',
+    });
+    run('menu.select', { itemId: 'presses-on' });
+    expect(h.ctx.settings.get().multiInput).toBe('switch1');
+    run('menu.select', { itemId: 'presses-on' });
+    expect(h.ctx.settings.get().multiInput).toBe('switch2');
+    expect(h.lastSaid()).toBe(
+      'Several presses count on: Enter (switch 2) only. Each press of Enter (switch 2) now ' +
+        'waits up to 1.5 seconds before it acts, to see if more presses follow. Every other ' +
+        'input acts at once.',
+    );
+    expect(menu().items.find((i) => i.id === 'presses-delay')!.value).toBe(
+      'Up to 1.5 seconds, on Enter (switch 2) only',
+    );
+    run('menu.select', { itemId: 'presses-on' });
+    expect(h.ctx.settings.get().multiInput).toBe('any');
     expect(menu().items.find((i) => i.id === 'presses-delay')).toMatchObject({
       label: 'Delay this adds to each press',
       value: 'Up to 1.5 seconds',
@@ -1023,9 +1189,9 @@ describe('command menu', () => {
     h.press('Enter');
     h.press('Enter');
     expect(lastResult()).toMatchObject({ kind: 'menu', action: 'opened' });
-    expect(h.lastSaid()).toBe('Command menu. Back to the cells. 1 of 12.');
+    expect(h.lastSaid()).toBe('Command menu. Back to the cells. 1 of 14.');
     h.press(' ');
-    expect(h.lastSaid()).toBe('Describe. 2 of 12.');
+    expect(h.lastSaid()).toBe('Describe. 2 of 14.');
     h.press('Enter');
     expect(lastResult()).toMatchObject({ kind: 'described' });
     h.press('Enter');
@@ -1232,7 +1398,7 @@ describe('settings profiles', () => {
     const url = new URL(
       profileUrl('https://example.org', 'arrow-picker', 'starter', custom, 'My commute'),
     );
-    expect(url.pathname).toBe('/modes/arrow-picker/stage');
+    expect(url.pathname).toBe('/modes/arrow-picker/stage/');
     expect(url.searchParams.get('scenario')).toBe('starter');
     expect(url.searchParams.get('profile')).toBe('My commute');
     expect(new SettingsStore(settingsFromQuery(url.searchParams)).get()).toEqual(custom);
@@ -1316,7 +1482,7 @@ describe('settings profiles', () => {
     // Share: the link names the mode, the settings and the profile.
     select('profile-link');
     expect(copied).toHaveLength(1);
-    expect(copied[0]).toContain('/modes/reading-order/stage?');
+    expect(copied[0]).toContain('/modes/reading-order/stage/?');
     expect(copied[0]).toContain('verbosity=brief');
     expect(copied[0]).toContain('profile=Profile+1');
     // Delete, on its own page.

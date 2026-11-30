@@ -287,7 +287,7 @@ describe('list mode', () => {
         .items.slice(0, 4)
         .map((i) => i.label),
     ).toEqual(['Next header', 'Previous header', 'First item', 'Change what is shown']);
-    expect(h.lastSaid()).toBe('Command menu. Next header. 1 of 13.');
+    expect(h.lastSaid()).toBe('Command menu. Next header. 1 of 15.');
     h.press('Enter');
     expect(lastEntry()).toMatchObject({
       command: 'menu.select',

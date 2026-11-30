@@ -2,11 +2,13 @@
 // It only reads the decoration files; it never does spatial work.
 
 import { layerDef } from '../data/catalog';
-import type { FeatureFacts } from '../commands/types';
+import type { FeatureFacts, FilterState } from '../commands/types';
+import type { ActiveFilter } from '../filter/filter';
 import type {
   FeatureId,
   FeatureRef,
   LayerData,
+  Hop,
   NeighborLink,
   OrderKind,
   OrderSequence,
@@ -24,6 +26,13 @@ export class Session {
   /** Which of the layer's orders focus.next and focus.prev follow. Set from the settings. */
   orderKind: OrderKind = 'reading';
   private readonly history: FeatureRef[] = [];
+  /**
+   * (M4) The filter that is on, or null. It narrows the focus layer: every order, every cell
+   * and every step is then of the features that pass it (docs/DESIGN.md section 13.3).
+   */
+  private active: ActiveFilter | null = null;
+  private readonly narrowed = new Map<OrderKind, OrderSequence>();
+  private readonly places = new WeakMap<OrderSequence, Map<FeatureId, number>>();
 
   constructor(readonly scenario: ScenarioData) {
     this.layerId = scenario.defaultFocusLayer;
@@ -39,18 +48,129 @@ export class Session {
     return layer;
   }
 
+  /**
+   * True when the layer has this feature. It is answered from the layer's order, which lists
+   * every feature, so it is right for a feature whose own facts have not loaded yet.
+   */
   has(id: FeatureId, layerId = this.layerId): boolean {
+    return this.scenario.layers.get(layerId)?.order.features[String(id)] !== undefined;
+  }
+
+  /** True when a feature's own facts (name, place, attributes) have loaded. */
+  isLoaded(id: FeatureId, layerId = this.layerId): boolean {
     return this.scenario.layers.get(layerId)?.features.has(id) ?? false;
   }
 
-  /** The current order of a layer: its cells, rows and steps. */
-  sequence(layerId = this.layerId): OrderSequence {
+  /**
+   * The city a feature is in, or failing that its district: the name a list groups it under.
+   * A split layer has this for every feature in its order file; the others in context.json.
+   */
+  zoneName(id: FeatureId, layerId = this.layerId): string | null {
+    const layer = this.layerOf(layerId);
+    const zones = layer.order.zones;
+    if (zones) {
+      let at = this.zoneIndex.get(layer.order);
+      if (!at || at.size !== layer.order.order.length) {
+        at = new Map(layer.order.order.map((featureId, i) => [featureId, zones.of[i] ?? -1]));
+        this.zoneIndex.set(layer.order, at);
+      }
+      return zones.names[at.get(id) ?? -1] ?? null;
+    }
+    const context = layer.context.features[String(id)];
+    return context?.city?.name ?? context?.district?.name ?? null;
+  }
+  private readonly zoneIndex = new WeakMap<object, Map<FeatureId, number>>();
+
+  get filter(): ActiveFilter | null {
+    return this.active;
+  }
+
+  /** Put a filter on the focus layer, or take it off with null. */
+  setFilter(filter: ActiveFilter | null): void {
+    this.active = filter;
+    this.narrowed.clear();
+    // Brothers and sisters, or a list of results, were of the layer as it was.
+    this.scope = null;
+  }
+
+  /** True when a feature of the focus layer passes the filter, or no filter is on. */
+  passes(id: FeatureId): boolean {
+    return this.active === null || this.active.ids.has(id);
+  }
+
+  /** The filter that is on, as a command result carries it. */
+  filterState(filter: ActiveFilter | null = this.active): FilterState | null {
+    if (!filter) return null;
+    return {
+      spec: filter.spec,
+      facts: filter.facts,
+      count: filter.ids.size,
+      total: this.layer.count,
+      noun: layerDef(this.layerId).noun,
+    };
+  }
+
+  /** The order of a layer as the build step made it, whatever filter is on. */
+  baseSequence(layerId = this.layerId): OrderSequence {
     return this.layerOf(layerId).order.sequences[this.orderKind];
+  }
+
+  /**
+   * The current order of a layer: its cells, rows and steps. With a filter on, the focus
+   * layer's order holds only the features that pass, and only the cells that have some.
+   */
+  sequence(layerId = this.layerId): OrderSequence {
+    const base = this.baseSequence(layerId);
+    const filter = this.active;
+    if (!filter || layerId !== this.layerId) return base;
+    let narrowed = this.narrowed.get(this.orderKind);
+    // The order of a layer arrives in one piece, so one built before it loaded is empty.
+    if (!narrowed || (narrowed.order.length === 0 && base.order.length > 0)) {
+      const rows: OrderSequence['rows'] = {};
+      const cells = base.cells.filter((cell) => {
+        const kept = (base.rows[cell] ?? [])
+          .map((row) => row.filter((id) => filter.ids.has(id)))
+          .filter((row) => row.length > 0);
+        if (kept.length > 0) rows[cell] = kept;
+        return kept.length > 0;
+      });
+      narrowed = {
+        cells,
+        rows,
+        order: base.order.filter((id) => filter.ids.has(id)),
+        // The steps are the layer's own: see hop().
+        next: base.next,
+        prev: base.prev,
+      };
+      this.narrowed.set(this.orderKind, narrowed);
+    }
+    return narrowed;
+  }
+
+  /**
+   * The distance and direction of a step from one feature to another, when the build step
+   * measured it: that is, when the two follow each other in the layer's own order. With a
+   * filter on, two features that follow each other only because the ones between them were
+   * filtered out have no measured step, and nothing is worked out here in its place.
+   */
+  hop(from: FeatureId, to: FeatureId, forward: boolean): Hop | null {
+    const base = this.baseSequence();
+    let at = this.places.get(base);
+    if (!at || at.size !== base.order.length) {
+      at = new Map(base.order.map((id, i) => [id, i]));
+      this.places.set(base, at);
+    }
+    const a = at.get(from);
+    const b = at.get(to);
+    const n = base.order.length;
+    if (a === undefined || b === undefined) return null;
+    if ((a + (forward ? 1 : -1) + n) % n !== b) return null;
+    return (forward ? base.next : base.prev)[String(from)] ?? null;
   }
 
   /** Ids of one layer put in that layer's current order. */
   inOrder(ids: readonly FeatureId[], layerId = this.layerId): FeatureId[] {
-    const at = new Map(this.sequence(layerId).order.map((id, i) => [id, i]));
+    const at = new Map(this.baseSequence(layerId).order.map((id, i) => [id, i]));
     return [...ids].sort((a, b) => (at.get(a) ?? 0) - (at.get(b) ?? 0));
   }
 
@@ -74,7 +194,9 @@ export class Session {
   facts(id: FeatureId, layerId = this.layerId): FeatureFacts {
     const layer = this.layerOf(layerId);
     const entry = layer.features.get(id);
-    if (!entry) throw new Error('Feature ' + id + ' not in ' + layerId);
+    // Not loaded is a mistake in what the command said it needs (src/data/needs.ts).
+    if (!entry)
+      throw new Error('Feature ' + id + ' of ' + layerId + ' is not loaded, or not there');
     return {
       layerId,
       id,
@@ -110,10 +232,21 @@ export class Session {
     return this.history.pop() ?? null;
   }
 
+  /** Where focus.back would go: the last place of this layer in the history. */
+  peekHistory(): FeatureRef | null {
+    for (let i = this.history.length - 1; i >= 0; i--) {
+      if (this.history[i]!.layerId === this.layerId) return this.history[i]!;
+    }
+    return null;
+  }
+
   setLayer(id: string): void {
     this.layerOf(id);
     this.layerId = id;
     this.scope = null;
     this.focusId = null;
+    // A filter is of one layer.
+    this.active = null;
+    this.narrowed.clear();
   }
 }

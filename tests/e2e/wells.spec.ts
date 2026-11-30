@@ -6,7 +6,8 @@
 //   LIVE=1 npx playwright test tests/e2e/wells.spec.ts -g "real service"
 
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 import type { IndexFile } from '../../src/data/types';
 import { MODES, openStage, probe, readData } from './helpers';
 

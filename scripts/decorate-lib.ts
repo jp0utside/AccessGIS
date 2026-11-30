@@ -32,7 +32,8 @@ import {
   type SalienceFile,
   type ZoneHit,
 } from '../src/data/types';
-import type { LayerDef } from '../src/data/catalog';
+import { NO_VALUE, nearRadiiM, type LayerDef } from '../src/data/catalog';
+import type { FiltersFile, NearEntry } from '../src/data/types';
 
 export type AnyFeature = Feature<Point | Polygon | MultiPolygon, Record<string, unknown>>;
 export type PolyFeature = Feature<Polygon | MultiPolygon, Record<string, unknown>>;
@@ -1069,6 +1070,84 @@ export function buildHierarchy(
   }
   for (const entry of Object.values(out)) {
     for (const ids of Object.values(entry.children)) ids.sort((a, b) => a - b);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Filters (docs/DESIGN.md section 13.3)
+// ---------------------------------------------------------------------------
+
+/**
+ * What a filter can narrow a layer by: the values of its filter fields, and the zones of the
+ * scenario's zone layers, each with the features it holds. A feature is in the zone that
+ * containment calls its primary one, so "in Pacifica" means what "Where am I" says.
+ */
+export function buildFilters(
+  def: LayerDef,
+  index: IndexEntry[],
+  containment: ContainmentFile['features'],
+  zoneLabels: Map<string, Map<FeatureId, string>>,
+): Pick<FiltersFile, 'fields' | 'zones' | 'radiiM'> {
+  const fields = (def.filterFields ?? []).map((spec) => {
+    const byValue = new Map<string, FeatureId[]>();
+    for (const f of index) {
+      const raw = f.properties[spec.field];
+      const value =
+        raw === null || raw === undefined || String(raw).trim() === ''
+          ? NO_VALUE
+          : String(raw).trim();
+      byValue.set(value, [...(byValue.get(value) ?? []), f.id]);
+    }
+    const values = [...byValue.entries()]
+      .map(([value, ids]) => ({ value, ids }))
+      .sort((a, b) => a.value.localeCompare(b.value, 'en'));
+    return { field: spec.field, label: spec.label, values };
+  });
+  const zones = [...zoneLabels.entries()]
+    .filter(([layerId]) => layerId !== def.id)
+    .map(([layerId, labels]) => {
+      const byZone = new Map<FeatureId, FeatureId[]>();
+      for (const f of index) {
+        const primary = containment[String(f.id)]?.[layerId]?.primary ?? null;
+        if (primary !== null) byZone.set(primary, [...(byZone.get(primary) ?? []), f.id]);
+      }
+      const values = [...byZone.entries()]
+        .map(([id, ids]) => ({ id, label: labels.get(id) ?? String(id), ids }))
+        .sort((a, b) => a.label.localeCompare(b.label, 'en', { numeric: true }));
+      return { layerId, values };
+    })
+    .filter((zone) => zone.values.length > 0);
+  return { fields, zones, radiiM: nearRadiiM(def) };
+}
+
+/**
+ * For each feature, the features within the largest radius, nearest first (ties to the lower
+ * id), and how many of them are within each radius. The feature itself is not in its list.
+ * Distances are between label points, as everywhere else.
+ */
+export function buildNear(index: IndexEntry[], radiiM: number[]): Record<string, NearEntry> {
+  const max = Math.max(...radiiM);
+  // A band of latitude is a cheap first cut before the real distance.
+  const sorted = [...index].sort((a, b) => a.point[1] - b.point[1]);
+  const lats = sorted.map((f) => f.point[1]);
+  const dLat = max / 110_000;
+  const out: Record<string, NearEntry> = {};
+  let from = 0;
+  for (let i = 0; i < sorted.length; i++) {
+    const f = sorted[i]!;
+    while (lats[from]! < f.point[1] - dLat) from++;
+    const found: { id: FeatureId; d: number }[] = [];
+    for (let j = from; j < sorted.length && lats[j]! <= f.point[1] + dLat; j++) {
+      if (j === i) continue;
+      const d = distanceM(f.point, sorted[j]!.point);
+      if (d <= max) found.push({ id: sorted[j]!.id, d });
+    }
+    found.sort((a, b) => a.d - b.d || a.id - b.id);
+    out[String(f.id)] = {
+      ids: found.map((x) => x.id),
+      within: radiiM.map((r) => found.filter((x) => x.d <= r).length),
+    };
   }
   return out;
 }

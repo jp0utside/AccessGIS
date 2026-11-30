@@ -1,0 +1,1 @@
+{"layer":"wells","cell":"c7r5","features":{"212":{"sectors":{},"adjacent":[{"id":213,"distanceM":0,"bearingDeg":0,"via":"bridge"},{"id":4451,"distanceM":1474.3,"bearingDeg":306.6,"via":"bridge"}]},"213":{"sectors":{},"adjacent":[{"id":212,"distanceM":0,"bearingDeg":0,"via":"bridge"}]}}}

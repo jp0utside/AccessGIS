@@ -13,7 +13,10 @@ import {
   type IndexEntry,
   type OrderKind,
 } from '../../src/data/types';
+import type { FilterSpec } from '../../src/commands/types';
 import { atSameSpot, bearingDirection } from '../../src/describe/phrases';
+import { groupChoices } from '../../src/filter/filter-menu';
+import { matchRank } from '../../src/find/find';
 import { createArrowPickerMode } from '../../src/modes/arrow-picker';
 import {
   REGION_MAX_WIDTH_M,
@@ -55,7 +58,11 @@ export interface Variant {
   /** The order settings to measure, or null when the order does not change the mode. */
   orders: readonly OrderKind[] | null;
   settings?: Partial<Settings>;
-  solve(d: Driver): Promise<string>;
+  /**
+   * Get from where the focus is to a place of the layer it is on: the task's target unless
+   * another is given. `last` is false when more of the path follows.
+   */
+  solve(d: Driver, target?: FeatureId, last?: boolean): Promise<string>;
   make(d: { features: IndexEntry[]; recordLimit: number }): Mode;
 }
 
@@ -72,7 +79,55 @@ export class Driver {
     readonly h: Harness,
     readonly profile: InputProfileId,
     readonly task: BenchmarkTask,
+    /** The mode that is running: how the command menu is reached depends on it. */
+    readonly modeId = '',
   ) {}
+
+  /**
+   * Open the command menu the way this profile does in this mode: M on a keyboard; with
+   * switches, Select on a place or an item, or the "Command menu" stop of the scroll.
+   */
+  openMenu(): void {
+    if (this.profile === 'keyboard') return this.key('m');
+    if (this.modeId === 'arrow-picker' || this.modeId === 'focus-region') {
+      this.seek(() => {
+        const log = this.h.ctx.registry.log;
+        // The last thing the scroll stopped on.
+        for (let i = log.length - 1; i >= 0; i--) {
+          const r = log[i]!.result;
+          if (r.kind === 'scanItem') return r.label === 'Command menu';
+          if (r.kind !== 'pending') return false;
+        }
+        return false;
+      });
+    }
+    this.select();
+    if (!this.h.ctx.menu.isOpen) throw new Error('The command menu did not open.');
+  }
+
+  /** Move to a row of the open menu and choose it. A keyboard takes the shorter way round. */
+  menuChoose(itemId: string): void {
+    const facts = () => this.h.ctx.menu.facts();
+    const at = facts().items.findIndex((item) => item.id === itemId);
+    if (at === -1) {
+      throw new Error(
+        'No menu row ' +
+          itemId +
+          ' among ' +
+          facts()
+            .items.map((i) => i.id)
+            .join(', '),
+      );
+    }
+    const n = facts().items.length;
+    const down = (at - facts().index + n) % n;
+    const up = this.profile === 'keyboard' && n - down < down;
+    this.seek(
+      () => facts().index === at,
+      this.profile === 'keyboard' ? (up ? 'ArrowUp' : 'ArrowDown') : undefined,
+    );
+    this.select();
+  }
 
   get session() {
     return this.h.ctx.session;
@@ -164,15 +219,21 @@ export class Driver {
  * to the cells, move to the target's cell, go in and step to the place. The cheapest is taken.
  * With one switch the cost of a path is its scan steps plus its presses.
  */
-export async function solveReadingOrder(d: Driver): Promise<string> {
+export async function solveReadingOrder(
+  d: Driver,
+  target: FeatureId = d.task.target,
+  /** False when more follows: with one switch the last press, which stops the scan, is left out. */
+  last = true,
+): Promise<string> {
   const seq = d.session.sequence();
-  const order = seq.order;
+  // Next and previous step through the zone's places after a zone move, else the layer.
+  const order = d.session.orderIds();
   const n = order.length;
-  const target = d.task.target;
   const at = order.indexOf(d.focusId!);
   const to = order.indexOf(target);
-  const forward = (to - at + n) % n;
-  const back = (at - to + n) % n;
+  const there = (): boolean => d.focusId === target;
+  const forward = to === -1 || at === -1 ? Infinity : (to - at + n) % n;
+  const back = to === -1 || at === -1 ? Infinity : (at - to + n) % n;
   const cells = seq.cells;
   const cellOf = (id: FeatureId): number =>
     cells.findIndex((cell) => seq.rows[cell]!.some((row) => row.includes(id)));
@@ -231,12 +292,13 @@ export async function solveReadingOrder(d: Driver): Promise<string> {
 
   // Switches only move forward. "Back to the cells" is the first item of the command menu.
   // Going out and in again is also the way to a place earlier in the same cell.
-  const viaCells = 3 + cellsForward + place + (d.profile === 'switch1' ? 1 : 0);
-  const direct = forward + (d.profile === 'switch1' ? 1 : 0);
+  const stop = d.profile === 'switch1' && last;
+  const viaCells = 3 + cellsForward + place + (stop ? 1 : 0);
+  const direct = forward + (stop ? 1 : 0);
   if (direct <= viaCells) {
-    d.seek(() => d.atTarget);
+    d.seek(there);
     // With one switch the scan would carry the focus on, so the last press stops on the place.
-    if (d.profile === 'switch1') d.select();
+    if (stop) d.select();
     return 'forward through the places';
   }
   d.select();
@@ -245,8 +307,8 @@ export async function solveReadingOrder(d: Driver): Promise<string> {
     throw new Error('The menu did not go back to the cells.');
   d.seek(() => cellIndex() === toCell);
   d.select();
-  d.seek(() => d.atTarget);
-  if (d.profile === 'switch1') d.select();
+  d.seek(there);
+  if (stop) d.select();
   return 'menu, back to the cells, to the cell, in, forward';
 }
 
@@ -370,7 +432,10 @@ export async function solveList(d: Driver): Promise<string> {
 
 /** The arrows of a feature, clockwise from north: the order they are scrolled in. */
 export const arrowsOf = (d: Driver, id: FeatureId) =>
-  d.session.layer.neighbors.features[String(id)]?.adjacent ?? [];
+  // With a filter on, the mode offers only the arrows to places that pass it.
+  (d.session.layer.neighbors.features[String(id)]?.adjacent ?? []).filter((link) =>
+    d.session.passes(link.id),
+  );
 
 /**
  * Cheapest chain of arrows from one feature to another. `hopCost` is what it costs to choose
@@ -390,7 +455,7 @@ export function cheapestArrows(
     for (const [id, c] of cost) {
       if (!done.has(id) && (at === null || c < cost.get(at)!)) at = id;
     }
-    if (at === null) throw new Error('No chain of arrows reaches the target.');
+    if (at === null) throw new NoPath('No chain of arrows reaches the target.');
     if (at === to) break;
     done.add(at);
     const list = arrowsOf(d, at);
@@ -406,6 +471,9 @@ export function cheapestArrows(
   for (let id = to; id !== from; id = previous.get(id)!) chain.unshift(id);
   return chain;
 }
+
+/** Thrown when a way of getting there does not exist, so that another way is tried. */
+export class NoPath extends Error {}
 
 const offered = (d: Driver): FeatureId | null => {
   const r = d.lastResult();
@@ -433,13 +501,16 @@ function groupPlace(d: Driver, at: FeatureId, index: number) {
   };
 }
 
-export async function solveArrowPicker(d: Driver): Promise<string> {
+export async function solveArrowPicker(
+  d: Driver,
+  target: FeatureId = d.task.target,
+): Promise<string> {
   const keyboard = d.profile === 'keyboard';
   const over = d.h.ctx.settings.get().arrowGroupOver;
   /** True when the mode scans this place in two steps (switch profiles, many arrows). */
   const twoStep = (at: FeatureId): boolean =>
     !keyboard && over > 0 && arrowsOf(d, at).length > over;
-  const chain = cheapestArrows(d, d.focusId!, d.task.target, (index, count, at) => {
+  const chain = cheapestArrows(d, d.focusId!, target, (index, count, at) => {
     // A keyboard can scroll either way round; switches and the scan only go clockwise.
     if (keyboard) return Math.min(index + 1, count - index) + 1;
     if (!twoStep(at)) return index + 2;
@@ -665,7 +736,7 @@ async function withMode<T>(
         recordLimit: h.ctx.session.layer.meta.maxRecordCount ?? Infinity,
       }),
     );
-    return await run(new Driver(h, profile, task));
+    return await run(new Driver(h, profile, task, variant.mode));
   } finally {
     h.dispose();
     vi.useRealTimers();
@@ -673,43 +744,297 @@ async function withMode<T>(
 }
 
 /** The cost a path is chosen by: presses, and for one switch the scan steps as well. */
-const costOf = (m: Measure): number => m.inputs + m.scanSteps;
+export const costOf = (m: Measure): number => m.inputs + m.scanSteps;
 
+const cheaper = (a: Measure | null, b: Measure | null): Measure | null =>
+  !a ? b : !b ? a : costOf(b) < costOf(a) ? b : a;
+
+// ---------------------------------------------------------------------------
+// Filters (docs/DESIGN.md section 13.3)
+// ---------------------------------------------------------------------------
+
+interface FilterChoice {
+  spec: FilterSpec;
+  /** How it is said in the route: "in Woodside". */
+  label: string;
+  /** The rows of the menu that lead to it, after "Filter". */
+  rows: string[];
+}
+
+/**
+ * Every filter the menu offers that the target passes: its value of each filter field, and
+ * its zone in each zone layer. Each is tried, and the cheapest path is kept.
+ */
+export function filtersWith(d: Driver, target: FeatureId): FilterChoice[] {
+  const filters = d.session.layer.filters;
+  const out: FilterChoice[] = [];
+  /** A list of more than a dozen values is chosen from in two steps. */
+  const rowsFor = (first: string, count: number, at: number): string[] => {
+    const groups = groupChoices(Array.from({ length: count }, (_x, i) => i));
+    if (groups.length === 1) return [first, 'filter-value-' + at];
+    const g = groups.findIndex((members) => members.includes(at));
+    // A group of one value is that value.
+    if (groups[g]!.length === 1) return [first, 'filter-group-' + g];
+    return [first, 'filter-group-' + g, 'filter-value-' + groups[g]!.indexOf(at)];
+  };
+  filters.zones.forEach((zone, i) => {
+    const at = zone.values.findIndex((v) => v.ids.includes(target));
+    if (at === -1) return;
+    out.push({
+      spec: { kind: 'zone', layerId: zone.layerId, id: zone.values[at]!.id },
+      label: 'in ' + zone.values[at]!.label,
+      rows: rowsFor('filter-zone-' + i, zone.values.length, at),
+    });
+  });
+  filters.fields.forEach((field, i) => {
+    const at = field.values.findIndex((v) => v.ids.includes(target));
+    if (at === -1) return;
+    out.push({
+      spec: { kind: 'attribute', field: field.field, value: field.values[at]!.value },
+      label: field.label.toLowerCase() + ' ' + field.values[at]!.value,
+      rows: rowsFor('filter-attr-' + i, field.values.length, at),
+    });
+  });
+  return out;
+}
+
+/** Set a filter through the command menu, row by row, as a person with this profile would. */
+export function setFilterByMenu(d: Driver, choice: FilterChoice): void {
+  d.openMenu();
+  d.menuChoose('filter');
+  for (const row of choice.rows) d.menuChoose(row);
+  const on = d.session.filter?.spec;
+  if (JSON.stringify(on) !== JSON.stringify(choice.spec)) {
+    throw new Error('The menu did not set the filter ' + choice.label);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Find by name (docs/DESIGN.md section 13.3)
+// ---------------------------------------------------------------------------
+
+/**
+ * Find the target by name: Slash, the fewest letters that put it among the results, Down
+ * arrows to it, and Enter. Every part of the name is tried as what to type. Keyboard only:
+ * the field takes typing.
+ */
+export function solveFind(d: Driver): string {
+  const label = d.session.layer.labels.get(d.task.target)!;
+  const words = [label, ...label.split(/\s+/)].map((w) => w.toLowerCase());
+  let best: { typed: string; downs: number } | null = null;
+  for (const word of new Set(words)) {
+    for (let length = 1; length <= word.length; length++) {
+      const typed = word.slice(0, length);
+      if (matchRank(label, typed) === null) continue;
+      d.h.find.setQuery(typed);
+      const at = d.h.find.results.findIndex((r) => r.id === d.task.target);
+      if (at === -1) continue;
+      if (!best || typed.length + at < best.typed.length + best.downs) best = { typed, downs: at };
+    }
+  }
+  if (!best) throw new NoPath('Find by name does not list ' + label);
+  d.key('/');
+  const find = d.h.find;
+  for (let i = 1; i <= best.typed.length; i++) {
+    find.key();
+    find.setQuery(best.typed.slice(0, i));
+  }
+  for (let i = 0; i < best.downs; i++) {
+    find.key();
+    find.move(1);
+  }
+  find.key();
+  find.choose();
+  return (
+    'Slash, type "' + best.typed + '"' + (best.downs ? ', ' + best.downs + ' down' : '') + ', Enter'
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Zone moves (docs/DESIGN.md section 13.4)
+// ---------------------------------------------------------------------------
+
+/** A feature and the zones above it: itself, its parent, its parent's parent. */
+function lineage(d: Driver, layerId: string, id: FeatureId): { layerId: string; id: FeatureId }[] {
+  const out = [{ layerId, id }];
+  for (;;) {
+    const here = out[out.length - 1]!;
+    const hierarchy = d.session.layerOf(here.layerId).hierarchy;
+    const parent = hierarchy.features[String(here.id)]?.parent ?? null;
+    if (!hierarchy.parentLayer || parent === null) return out;
+    out.push({ layerId: hierarchy.parentLayer, id: parent });
+  }
+}
+
+/** How many levels a path could go up: as far as the start and the target both have zones. */
+export function zoneDepth(d: Driver): number {
+  const from = lineage(d, d.task.layer, d.task.start);
+  const to = lineage(d, d.task.layer, d.task.target);
+  let depth = 0;
+  while (
+    depth + 1 < from.length &&
+    depth + 1 < to.length &&
+    from[depth + 1]!.layerId === to[depth + 1]!.layerId
+  ) {
+    depth++;
+  }
+  return depth;
+}
+
+/**
+ * A path that uses the zones: go up `levels` levels, move across to the zone the target is
+ * in, and come down into it level by level. Up and in are U and I on a keyboard, and rows of
+ * the command menu with switches. Moving across, and to the target at the end, is the mode's
+ * own way of getting about, on the layer of that level.
+ */
+export async function solveByZones(d: Driver, variant: Variant, levels: number): Promise<string> {
+  const to = lineage(d, d.task.layer, d.task.target);
+  const keyboard = d.profile === 'keyboard';
+  const expectAt = (layerId: string): void => {
+    if (d.session.layerId !== layerId) throw new NoPath('The zone move did not reach ' + layerId);
+  };
+  for (let level = 1; level <= levels; level++) {
+    if (keyboard) d.key('u');
+    else {
+      d.openMenu();
+      d.menuChoose('up');
+    }
+    expectAt(to[level]!.layerId);
+  }
+  const parts: string[] = [levels + ' up'];
+  for (let level = levels; level >= 0; level--) {
+    const want = to[level]!;
+    if (d.focusId !== want.id) {
+      // More follows unless this is the target itself.
+      parts.push((await variant.solve(d, want.id, level === 0)) + (level ? ' to the zone' : ''));
+    } else if (level === 0 && d.profile === 'switch1' && variant.mode === 'reading-order') {
+      // Already there, with the scan about to carry the focus on: one press stops it.
+      d.select();
+    }
+    if (level === 0) break;
+    const below = to[level - 1]!.layerId;
+    // I goes into the first kind of place the zone holds. Another kind is chosen in the menu.
+    const kinds = d.session.childrenOf(want.id).map((c) => c.layerId);
+    if (!kinds.includes(below)) throw new NoPath('Nothing of that kind is inside the zone.');
+    if (keyboard && kinds[0] === below) d.key('i');
+    else {
+      d.openMenu();
+      d.menuChoose('into');
+      if (d.h.ctx.menu.isOpen) d.menuChoose('into:' + below);
+    }
+    expectAt(below);
+    parts.push('in');
+  }
+  return parts.join(', ');
+}
+
+// ---------------------------------------------------------------------------
+// Measuring
+// ---------------------------------------------------------------------------
+
+export interface MeasureOptions {
+  /** Go up this many zone levels first (section 13.4). */
+  zoneLevels?: number;
+}
+
+/**
+ * What the task takes in one mode with one input profile: the cheapest path of the kind the
+ * task asks for. Null when the mode or the profile has no such path (find takes typing).
+ */
 export async function measure(
   task: BenchmarkTask,
   variant: Variant,
   profile: InputProfileId,
   order: OrderKind | null,
-): Promise<Measure> {
-  if (variant.mode === 'focus-region') {
-    // No structure to plan on: play every plan that could work and keep the cheapest.
-    const { start, target } = await withMode(task, variant, profile, order, async (d) => ({
-      start: d.session.layer.features.get(task.start)!,
-      target: d.session.layer.features.get(task.target)!,
-    }));
-    let best: Measure | null = null;
-    for (const plan of regionPlans(start, target)) {
-      // A plan that already has more moves than the best path has presses cannot win.
-      const least = Math.abs(plan.resize) + plan.moves.reduce((n, m) => n + m.times, 0) + 2;
-      if (best && least >= costOf(best)) continue;
-      const result = await withMode(task, variant, profile, order, async (d) => {
-        if (!(await playRegionPlan(d, plan))) return null;
-        const size =
-          plan.resize === 0
-            ? 'no resize'
-            : Math.abs(plan.resize) + (plan.resize > 0 ? ' bigger' : ' smaller');
-        const moves = plan.moves.map((m) => m.times + ' ' + m.direction).join(', ') || 'no move';
-        return d.measure(size + '; ' + moves + '; list; step to the result');
-      });
-      if (result && (!best || costOf(result) < costOf(best))) best = result;
-    }
-    if (!best) throw new Error('No focus region plan reached ' + task.targetLabel);
-    return best;
+  options: MeasureOptions = {},
+): Promise<Measure | null> {
+  if (task.uses === 'find') {
+    if (profile !== 'keyboard' || variant.mode === 'focus-region') return null;
+    return withMode(task, variant, profile, order, async (d) => {
+      const route = solveFind(d);
+      if (!d.atTarget) throw new Error('Find did not reach ' + task.targetLabel);
+      return d.measure(route);
+    });
   }
-  return withMode(task, variant, profile, order, async (d) => {
-    if (d.focusId !== task.start) throw new Error(variant.id + ' did not start at the start.');
-    const route = await variant.solve(d);
-    if (!d.atTarget) throw new Error(variant.id + ' did not reach ' + task.targetLabel);
-    return d.measure(route);
-  });
+
+  /** The filters to try first: none, or for a filter task every one the target passes. */
+  const filters: (FilterChoice | null)[] =
+    task.uses === 'filter'
+      ? await withMode(task, variant, profile, order, async (d) => filtersWith(d, task.target))
+      : [null];
+
+  let best: Measure | null = null;
+  for (const filter of filters) {
+    const prefix = filter ? 'filter ' + filter.label + '; ' : '';
+    if (variant.mode === 'focus-region') {
+      // No structure to plan on: play every plan that could work and keep the cheapest.
+      const { start, target } = await withMode(task, variant, profile, order, async (d) => ({
+        start: d.session.layer.features.get(task.start)!,
+        target: d.session.layer.features.get(task.target)!,
+      }));
+      for (const plan of regionPlans(start, target)) {
+        // A plan that already has more moves than the best path has presses cannot win.
+        const least = Math.abs(plan.resize) + plan.moves.reduce((n, m) => n + m.times, 0) + 2;
+        if (best && least >= costOf(best)) continue;
+        const result = await withMode(task, variant, profile, order, async (d) => {
+          if (filter) setFilterByMenu(d, filter);
+          if (!(await playRegionPlan(d, plan))) return null;
+          const size =
+            plan.resize === 0
+              ? 'no resize'
+              : Math.abs(plan.resize) + (plan.resize > 0 ? ' bigger' : ' smaller');
+          const moves = plan.moves.map((m) => m.times + ' ' + m.direction).join(', ') || 'no move';
+          return d.measure(prefix + size + '; ' + moves + '; list; step to the result');
+        });
+        best = cheaper(best, result);
+      }
+      continue;
+    }
+    const result = await withMode(task, variant, profile, order, async (d) => {
+      if (d.focusId !== task.start) throw new Error(variant.id + ' did not start at the start.');
+      try {
+        if (filter) setFilterByMenu(d, filter);
+        const route = options.zoneLevels
+          ? await solveByZones(d, variant, options.zoneLevels)
+          : d.atTarget
+            ? 'already there'
+            : await variant.solve(d);
+        if (!d.atTarget) throw new Error(variant.id + ' did not reach ' + task.targetLabel);
+        return d.measure(prefix + route);
+      } catch (error) {
+        // This way does not exist here (no chain of arrows inside the filter, say).
+        if (error instanceof NoPath) return null;
+        throw error;
+      }
+    });
+    best = cheaper(best, result);
+  }
+  if (!best && !options.zoneLevels && task.uses !== 'filter') {
+    throw new Error('No path of ' + variant.id + ' reached ' + task.targetLabel);
+  }
+  return best;
+}
+
+/**
+ * The cheapest path when zone moves may be used: the plain path, or going up one level, two
+ * levels and so on, whichever is cheapest. Null for a mode that does not expose zone moves.
+ */
+export async function measureWithZones(
+  task: BenchmarkTask,
+  variant: Variant,
+  profile: InputProfileId,
+  order: OrderKind | null,
+  plain: Measure,
+): Promise<Measure | null> {
+  const info = await withMode(task, variant, profile, order, async (d) => ({
+    exposed: d.h.manager.current!.commands.includes('focus.parent'),
+    depth: zoneDepth(d),
+  }));
+  if (!info.exposed) return null;
+  let best: Measure = plain;
+  for (let levels = 1; levels <= info.depth; levels++) {
+    const result = await measure(task, variant, profile, order, { zoneLevels: levels });
+    if (result && costOf(result) < costOf(best)) best = result;
+  }
+  return best;
 }

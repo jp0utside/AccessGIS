@@ -13,8 +13,9 @@ import type {
   MenuItemFacts,
 } from '../commands/types';
 import { layerDef } from '../data/catalog';
+import type { Need } from '../data/store';
 import { ORDER_KINDS } from '../data/types';
-import { capitalize, secondsText } from '../describe/phrases';
+import { capitalize, filterPhrase, secondsText } from '../describe/phrases';
 import { PROFILES } from '../input/profiles';
 import { timingIsOn } from '../input/timing';
 import type { Session } from '../session/session';
@@ -26,6 +27,8 @@ import {
   ORDER_LABELS,
   PATTERN_COMMANDS,
   PATTERN_COMMAND_LABELS,
+  PATTERN_INPUTS,
+  PATTERN_INPUT_LABELS,
   VERBOSITIES,
   type Settings,
   type SettingsStore,
@@ -59,6 +62,13 @@ export interface MenuItemDef {
 export interface MenuPage {
   title: string;
   items(): MenuItemDef[];
+  /** The current value, when the page is listed as a row of another page. */
+  value?(): string;
+  /**
+   * (M4) Data the page lists, which is loaded before the page opens (docs/DESIGN.md section
+   * 13.2). The filter pages list values from filters.json.
+   */
+  needs?(): Need[];
 }
 
 export interface MenuDeps {
@@ -118,6 +128,8 @@ export class MenuController {
   private readonly trail: { page: string; index: number }[] = [];
   private readonly listeners = new Set<() => void>();
   private readonly extraPages = new Map<string, MenuPage>();
+  /** Pages that are made when they are asked for: one per list of filter values, say. */
+  private readonly pageMakers: ((id: string) => MenuPage | null)[] = [];
   private hooks: ModeMenuHooks = {};
   private sessionItems: () => MenuItemDef[] = () => [];
 
@@ -146,6 +158,28 @@ export class MenuController {
   /** Add a page, and optionally a main-page item that opens it. */
   addPage(id: string, page: MenuPage): void {
     this.extraPages.set(id, page);
+  }
+
+  /** Add a family of pages, made from the page's id when it is opened. */
+  addPages(make: (id: string) => MenuPage | null): void {
+    this.pageMakers.push(make);
+  }
+
+  private pageOf(id: string): MenuPage | null {
+    const fixed = this.extraPages.get(id);
+    if (fixed) return fixed;
+    for (const make of this.pageMakers) {
+      const page = make(id);
+      if (page) return page;
+    }
+    return null;
+  }
+
+  /** What the page a row opens will list, so that it can be loaded before the row is chosen. */
+  pageNeedsOf(itemId?: string): Need[] {
+    if (itemId === undefined && !this.isOpenNow) return [];
+    const act = this.find(itemId)?.act;
+    return act?.type === 'page' ? (this.pageOf(act.page)?.needs?.() ?? []) : [];
   }
 
   onChange(listener: () => void): () => void {
@@ -235,6 +269,21 @@ export class MenuController {
         pinnable: true,
         act: { type: 'page', page: 'layers' },
       },
+      // (M4) Narrow the layer. The row says the filter that is on, so it can be heard here.
+      ...(this.extraPages.has('filter') && this.hooks.exposes?.('filter.set')
+        ? [
+            {
+              id: 'filter',
+              label: 'Filter',
+              value: session.filter ? capitalize(filterPhrase(session.filter.facts)) : 'None',
+              pinnable: true,
+              act: { type: 'page', page: 'filter' },
+            } satisfies MenuItemDef,
+          ]
+        : []),
+      ...(this.hooks.exposes?.('find.open') && this.deps.registry.has('find.open')
+        ? [command('find', 'Find by name', 'find.open')]
+        : []),
       {
         id: 'settings',
         label: 'Settings',
@@ -375,6 +424,18 @@ export class MenuController {
         value: String(s.pinned.length),
         act: { type: 'page', page: 'pins' },
       },
+      // The basemap key is not a setting (it is in no profile and no link), but this is where
+      // a visitor looks for it.
+      ...(this.extraPages.has('basemap')
+        ? [
+            {
+              id: 'basemap',
+              label: 'Basemap key',
+              value: this.extraPages.get('basemap')!.value?.(),
+              act: { type: 'page', page: 'basemap' },
+            } satisfies MenuItemDef,
+          ]
+        : []),
     ];
   }
 
@@ -386,14 +447,21 @@ export class MenuController {
       apply: () => settings.set(patch),
       ...(after ? { after } : {}),
     });
-    // A multi-press pattern holds every press back until its window closes. Say so plainly.
+    // A multi-press pattern holds presses back until its window closes: every press, or the
+    // presses of the one input it is set on. Say so plainly.
     const delayNote = (): string => {
       const now = settings.get();
-      return now.multiCount >= 2
-        ? 'Each press now waits up to ' +
-            secondsText(now.multiWindowMs) +
-            ' before it acts, to see if more presses follow.'
-        : 'Presses act at once again.';
+      if (now.multiCount < 2) return 'Presses act at once again.';
+      const wait =
+        ' now waits up to ' +
+        secondsText(now.multiWindowMs) +
+        ' before it acts, to see if more presses follow.';
+      return now.multiInput === 'any'
+        ? 'Each press' + wait
+        : 'Each press of ' +
+            PATTERN_INPUT_LABELS[now.multiInput].replace(' only', '') +
+            wait +
+            ' Every other input acts at once.';
     };
     return [
       BACK,
@@ -437,9 +505,25 @@ export class MenuController {
         ),
       },
       {
+        id: 'presses-on',
+        label: 'Several presses count on',
+        value: PATTERN_INPUT_LABELS[s.multiInput],
+        act: set(
+          { multiInput: nextOption(PATTERN_INPUTS, s.multiInput) },
+          s.multiCount >= 2 ? delayNote : undefined,
+        ),
+      },
+      {
         id: 'presses-delay',
         label: 'Delay this adds to each press',
-        value: s.multiCount >= 2 ? 'Up to ' + secondsText(s.multiWindowMs) : 'None',
+        value:
+          s.multiCount < 2
+            ? 'None'
+            : 'Up to ' +
+              secondsText(s.multiWindowMs) +
+              (s.multiInput === 'any'
+                ? ''
+                : ', on ' + PATTERN_INPUT_LABELS[s.multiInput].replace(' only', '') + ' only'),
         act: {
           type: 'note',
           text: () =>
@@ -526,7 +610,7 @@ export class MenuController {
           ],
         };
       default: {
-        const extra = this.extraPages.get(page);
+        const extra = this.pageOf(page);
         if (extra) return { title: extra.title, pinnedCount: 0, items: [BACK, ...extra.items()] };
         // The main page: pinned commands first, in the order they were pinned, then the rest
         // in their fixed order.
@@ -585,7 +669,7 @@ export class MenuController {
   }
 
   private goTo(page: string): void {
-    this.page = BUILT_IN_PAGES.includes(page) || this.extraPages.has(page) ? page : 'main';
+    this.page = BUILT_IN_PAGES.includes(page) || this.pageOf(page) ? page : 'main';
     this.index = 0;
   }
 
@@ -620,6 +704,16 @@ export class MenuController {
       return n >= 1 && n <= main.pinnedCount ? main.items[n - 1]! : null;
     }
     return view.items.find((item) => item.id === itemId) ?? null;
+  }
+
+  /**
+   * The command a row would run if it were chosen now, or null for a row that does something
+   * else. Asked before `menu.select` runs, to load what that command reads.
+   */
+  commandOf(itemId?: string): { command: CommandId; args: CommandArgs } | null {
+    if (itemId === undefined && !this.isOpenNow) return null;
+    const act = this.find(itemId)?.act;
+    return act?.type === 'command' ? { command: act.command, args: act.args ?? {} } : null;
   }
 
   select(command: CommandId, itemId?: string): CommandResult {

@@ -17,7 +17,8 @@ import GraphicsLayer from '@arcgis/core/layers/GraphicsLayer';
 import type MapView from '@arcgis/core/views/MapView';
 import type { FeatureFacts } from '../commands/types';
 import { layerDef } from '../data/catalog';
-import { DATA_ROOT } from '../data/load';
+import { BASEMAP_STYLE, withoutKey } from '../site/basemap-key';
+import { DATA_ROOT } from '../site/paths';
 import type { BBox, Direction8, ScenarioData } from '../data/types';
 import { hexToRgb, readFocusStyle, type FocusStyle } from '../a11y/focus-style';
 import {
@@ -78,7 +79,10 @@ const reducedMotion = (): boolean =>
   typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export interface ArcgisSurfaceOptions {
-  /** ArcGIS basemap key. Without one the map shows the county layers and no basemap. */
+  /**
+   * The visitor's ArcGIS basemap key, already accepted by the basemap service. Without one the
+   * map shows the county layers and no basemap.
+   */
   apiKey?: string;
 }
 
@@ -114,6 +118,7 @@ export class ArcgisSurface implements MapSurface {
   /** Goes up with every change of view, so a slow move never overrides a newer one. */
   private moves = 0;
   private destroyed = false;
+  private readonly apiKey: string | null;
   /** Colors and widths from the style sheet, so map marks match the page focus styles. */
   private style: FocusStyle = readFocusStyle();
   /** True when the SDK draws the focus region itself. */
@@ -124,7 +129,8 @@ export class ArcgisSurface implements MapSurface {
     private readonly scenario: ScenarioData,
     options: ArcgisSurfaceOptions = {},
   ) {
-    if (options.apiKey) esriConfig.apiKey = options.apiKey;
+    this.apiKey = options.apiKey ?? null;
+    if (this.apiKey) esriConfig.apiKey = this.apiKey;
 
     // Zones are drawn first so points sit on top.
     const drawOrder = [...scenario.layerIds].sort(
@@ -160,7 +166,7 @@ export class ArcgisSurface implements MapSurface {
     }
 
     const map = new EsriMap({
-      ...(options.apiKey ? { basemap: 'arcgis/light-gray' } : {}),
+      ...(this.apiKey ? { basemap: BASEMAP_STYLE } : {}),
       layers: [...this.layers.values(), this.lines, this.marks],
     });
 
@@ -181,7 +187,10 @@ export class ArcgisSurface implements MapSurface {
       this.sdkRegion = 'focusRegionVisible' in view;
     });
     // A map that fails to load must not break the mode: its announcements still work.
-    this.ready.catch((error) => console.warn('The map did not load.', error));
+    // The error text may quote a request address, so the key is taken out of it.
+    this.ready.catch((error) =>
+      console.warn('The map did not load. ' + withoutKey(error, this.apiKey)),
+    );
   }
 
   /** Resolves when the view can draw. Rejects if the map failed to load. */
@@ -640,6 +649,14 @@ export class ArcgisSurface implements MapSurface {
       if (this.sdkRegion) sdk.focusRegionVisible = false;
     });
     this.redrawMarks();
+  }
+
+  /** The visitor removed the key: take the basemap off and forget the key. */
+  dropBasemap(): void {
+    esriConfig.apiKey = undefined as never;
+    this.run((view) => {
+      if (view.map) view.map.basemap = null as never;
+    });
   }
 
   destroy(): void {

@@ -40,6 +40,11 @@ export interface LayerDef {
    */
   omitFields?: string[];
   /**
+   * (M4) Attributes a filter can narrow the layer by (docs/DESIGN.md section 13.3). The label
+   * is said before the value: "type Domestic".
+   */
+  filterFields?: FieldSpec[];
+  /**
    * True for a layer too large to treat like the others (docs/DESIGN.md section 12.7). The
    * build step uses a spatial index for it, and it has more features than one request to the
    * service returns.
@@ -93,6 +98,10 @@ export const LAYERS: LayerDef[] = [
     named: true,
     salience: 'distance-from-center',
     label: (p) => `Zip ${text(p.ZIP_CODE)}, ${text(p.PO_NAME)}`,
+    filterFields: [
+      { field: 'PO_NAME', label: 'Post office' },
+      { field: 'ZIP_TYPE', label: 'Type' },
+    ],
     describe: {
       standard: [{ field: 'ZIP_TYPE', label: '' }],
       full: [
@@ -129,6 +138,7 @@ export const LAYERS: LayerDef[] = [
     named: true,
     salience: 'distance-from-center',
     label: (p) => text(p.Name),
+    filterFields: [{ field: 'City', label: 'City' }],
     describe: {
       standard: [
         { field: 'Address', label: '' },
@@ -235,6 +245,7 @@ export const LAYERS: LayerDef[] = [
     // the wells are, not whose they are.
     omitFields: ['APN', 'Name', 'Comments', 'PermitNumber', 'Driller', 'TempLink'],
     label: (_p, id) => `Well ${id}`,
+    filterFields: [{ field: 'Type', label: 'Type' }],
     describe: {
       standard: [{ field: 'Type', label: 'Type' }],
       full: [
@@ -253,6 +264,19 @@ export function tractName(code: string): string {
   if (!/^\d{6}$/.test(digits)) return digits;
   const whole = String(Number(digits.slice(0, 4)));
   return digits.endsWith('00') ? whole : whole + '.' + digits.slice(4);
+}
+
+/** Said for a feature that has no value in a field a filter narrows by. */
+export const NO_VALUE = 'Not given';
+
+const MILE_M = 1609.344;
+/**
+ * The distances of the filter "near this place", in meters. They are fixed per layer, so the
+ * build step can work out who is within each (near.json). A large layer is dense, so its
+ * distances are shorter.
+ */
+export function nearRadiiM(def: LayerDef): number[] {
+  return (def.large ? [0.1, 0.25, 0.5, 1] : [1, 2, 5, 10]).map((miles) => miles * MILE_M);
 }
 
 export function layerDef(id: string): LayerDef {

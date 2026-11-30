@@ -7,7 +7,7 @@ dist
 *.tsbuildinfo
 coverage
 
-# Secrets and local settings (the ArcGIS key lives in .env.local)
+# Local settings. The site needs none: there is no key in the code or the build.
 .env
 .env.local
 .env.*.local

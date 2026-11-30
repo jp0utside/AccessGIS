@@ -2,7 +2,8 @@
 // (docs/DESIGN.md section 12.3).
 
 import { readFileSync } from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { libraries, openStage, probe } from './helpers';
 
 const recording = (page: Page) =>
@@ -31,7 +32,7 @@ test.describe('test session', () => {
     expect(await recording(page)).toBeNull();
     await page.keyboard.press('ArrowRight');
     expect(await recording(page)).toBeNull();
-    expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+    expect(await page.evaluate(() => sessionStorage.getItem('map-lab.recording.v1'))).toBeNull();
 
     // Turn recording on, pick the task, read its question.
     await page.getByTestId('record-toggle').click();
@@ -126,7 +127,7 @@ test.describe('test session', () => {
 
     await page.getByTestId('discard-recording').click();
     await expect(page.getByTestId('record-status')).toHaveText('Not recording. Nothing is kept.');
-    expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+    expect(await page.evaluate(() => sessionStorage.getItem('map-lab.recording.v1'))).toBeNull();
   });
 
   test('a recording carries on from one mode to the next', async ({ page }) => {
@@ -137,7 +138,7 @@ test.describe('test session', () => {
     await expect(page.getByLabel('Task', { exact: true })).toHaveValue('edge');
     await page.keyboard.press('ArrowRight');
     await page.getByTestId('mode-selector').getByRole('button', { name: 'Arrow picker' }).click();
-    await expect(page).toHaveURL(/\/modes\/arrow-picker\/stage\?.*task=edge/);
+    await expect(page).toHaveURL(/\/modes\/arrow-picker\/stage\/\?.*task=edge/);
     await expect(page.getByTestId('stage')).toHaveAttribute('data-ready', 'true');
     await expect(page.getByTestId('record-toggle')).toHaveAttribute('aria-pressed', 'true');
     expect(await probe.focus(page)).toMatchObject({ label: 'CSM Library' });
@@ -157,7 +158,7 @@ test.describe('test session', () => {
     ]);
     // Leaving the stage with Escape and coming back does not lose it either.
     await page.keyboard.press('Escape');
-    await expect(page).toHaveURL(/\/modes\/arrow-picker\?scenario=starter$/);
+    await expect(page).toHaveURL(/\/modes\/arrow-picker\/\?scenario=starter$/);
     await openStage(page, 'focus-region');
     await expect(page.getByTestId('record-status')).toHaveText(/^Recording\. \d+ events so far\.$/);
     expect(

@@ -3,6 +3,7 @@
 // access is guarded, because storage can be switched off, full or blocked; the URL, which
 // always holds the current settings, is the fallback.
 
+import { href } from '../site/paths';
 import { sanitizeSettings, settingsToQuery, type Settings } from './settings';
 
 export interface Profile {
@@ -118,7 +119,9 @@ export function profileUrl(
 ): string {
   const params = settingsToQuery(settings, new URLSearchParams({ scenario: scenarioId }));
   if (name) params.set(PROFILE_PARAM, name);
-  return origin + '/modes/' + encodeURIComponent(modeId) + '/stage?' + params.toString();
+  return (
+    origin + href('/modes/' + encodeURIComponent(modeId) + '/stage/') + '?' + params.toString()
+  );
 }
 
 export function sameSettings(a: Settings, b: Settings): boolean {

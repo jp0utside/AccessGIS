@@ -49,6 +49,16 @@ Notes from the first snapshot:
 - City Boundaries SMC names are upper case with stray trailing spaces. Labels are tidied in `src/data/catalog.ts`; the snapshot keeps the source values.
 - The services add `Shape__Area` and `Shape__Length` fields to polygon layers. They are in web mercator units and are not used.
 
+## Files a page loads
+
+Since Milestone 4 a page loads a file only when a mode or a command needs it (`docs/DESIGN.md` section 13.2). All of these are written by `npm run decorate`.
+
+- `public/data/scenarios/<scenario>.json`: the manifest, read first. It lists the scenario's layers with their folders, counts, extents and the source facts shown in the attribution.
+- `public/data/<layer>/`: the snapshot (`features.geojson`, `meta.json`) and, for most layers, one decoration file per kind of fact (`docs/DESIGN.md` section 4), now also `filters.json` and `near.json`.
+- `public/data/wells/`: the large layer is split by cell. `order.json` is a skeleton, `cells/<cell>.json`, `cells/<cell>.neighbors.json`, `cells/<cell>.around.json` and `cells/<cell>.near.json` hold the rest for the wells of one cell, and `names.json` has every label. There is no `index.json` there.
+
+Filters use only what the snapshot kept. The wells' filter field is `Type`, whose values are listed as the county has them; a well with no type is under "Not given".
+
 ## Later layers
 
 The motivation document lists one layer per data type (P0 to P6, L1 to L3, A1 to A7), including Building Footprints, FEMA Zones, Fault Traces, Streams, County Roads and Census Tracts, Block Groups and Blocks. Add them by scenario, not all at once.

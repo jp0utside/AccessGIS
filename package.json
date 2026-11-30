@@ -6,7 +6,8 @@
   "description": "An exploration lab for alternative ways to navigate web maps.",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && tsx scripts/check-build.ts",
+    "check:build": "tsx scripts/check-build.ts",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
@@ -15,6 +16,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "test:deployed": "playwright test --config playwright.deployed.config.ts",
     "benchmark": "BENCHMARK_WRITE=1 vitest run tests/benchmark",
     "snapshot": "tsx scripts/snapshot.ts",
     "decorate": "tsx scripts/decorate.ts",

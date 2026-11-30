@@ -4,6 +4,7 @@ import { createArrowPickerMode } from './arrow-picker';
 import { createFocusRegionMode } from './focus-region';
 import { createListMode } from './list';
 import { createReadingOrderMode } from './reading-order';
+import { MODE_ROUTE_ALIASES } from '../site/routes';
 import type { Mode, ModeFactory } from './types';
 
 export const MODE_FACTORIES: Record<string, ModeFactory> = {
@@ -14,10 +15,7 @@ export const MODE_FACTORIES: Record<string, ModeFactory> = {
 };
 
 /** Old mode ids that still arrive in links. Their routes redirect to the new id. */
-export const MODE_ALIASES: Record<string, string> = {
-  segmentation: 'reading-order',
-  direction: 'arrow-picker',
-};
+export const MODE_ALIASES: Record<string, string> = MODE_ROUTE_ALIASES;
 
 export const MODE_IDS = Object.keys(MODE_FACTORIES);
 

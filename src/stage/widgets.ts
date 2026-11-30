@@ -184,6 +184,9 @@ export function listCard(
   onPick: (id: number) => void,
 ): { card: HTMLElement; view: ListView } {
   const title = h('h2', { class: 'list-title' });
+  // Shown while the lines of a large layer are still arriving. It is plain text, not a live
+  // region: the list is page content that fills in, and nothing about it is announced.
+  const loading = h('p', { class: 'list-loading', hidden: true, 'data-testid': 'list-loading' });
   // The scrolling part can take focus, so it can be scrolled with the keyboard.
   const body = h('div', {
     class: 'list-body',
@@ -195,6 +198,7 @@ export function listCard(
     'section',
     { class: 'card list-card', 'aria-label': 'List', 'data-testid': 'list', hidden: true },
     title,
+    loading,
     body,
   );
   let lines = new Map<number, HTMLElement>();
@@ -216,18 +220,31 @@ export function listCard(
         }
         card.hidden = false;
         title.textContent = content.title;
+        loading.hidden = !content.loading;
+        loading.textContent = content.loading
+          ? 'Loading the list: ' +
+            content.loading.loaded.toLocaleString('en-US') +
+            ' of ' +
+            content.loading.total.toLocaleString('en-US') +
+            ' lines so far.'
+          : '';
+        // The list is drawn again as lines arrive: keep it where the reader had scrolled it.
+        const scrolled = body.scrollTop;
         const parts: HTMLElement[] = [];
         for (const group of content.groups) {
           if (group.header) parts.push(h('h3', {}, group.header));
           const list = h('ol', { start: group.start });
           for (const item of group.items) {
-            const line = h('li', { 'data-id': item.id }, item.text);
+            // Each line carries its own number, so the numbers are right while some lines of
+            // a group have not arrived yet.
+            const line = h('li', { 'data-id': item.id, value: item.number }, item.text);
             lines.set(item.id, line);
             list.append(line);
           }
           parts.push(list);
         }
         body.replaceChildren(...parts);
+        body.scrollTop = scrolled;
       },
       setCurrent(id) {
         if (current) {
@@ -278,4 +295,36 @@ export function menuHint(settings: Settings, mode: Mode | null): string {
   }
   if (settings.profile === 'keyboard') return 'press M';
   return mode?.menuAccess ?? '';
+}
+
+/**
+ * The filter that is on, always in sight on the stage, with the way to take it off
+ * (docs/DESIGN.md section 13.3). "Clear the filter" is the same command the menu runs.
+ */
+export function filterCard(onClear: () => void): {
+  card: HTMLElement;
+  render(text: string | null): void;
+} {
+  const state = h('p', { class: 'filter-state', 'data-testid': 'filter-state' });
+  const clear = h(
+    'button',
+    { type: 'button', class: 'button small', 'data-testid': 'filter-clear' },
+    'Clear the filter',
+  );
+  clear.addEventListener('click', onClear);
+  const card = h(
+    'section',
+    { class: 'card filter-card', 'aria-label': 'Filter', 'data-testid': 'filter' },
+    h('span', { class: 'smallcaps quiet' }, 'Filter'),
+    state,
+    clear,
+  );
+  return {
+    card,
+    render(text) {
+      state.textContent = text ?? 'None. Set one from the command menu.';
+      card.dataset.on = String(text !== null);
+      clear.disabled = text === null;
+    },
+  };
 }

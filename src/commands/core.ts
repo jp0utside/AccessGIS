@@ -2,6 +2,7 @@
 // announce, draw or compute spatial facts. Everything spatial comes from the decoration files.
 
 import { layerDef } from '../data/catalog';
+import { resolveFilter } from '../filter/filter';
 import type { Session } from '../session/session';
 import type { CommandRegistry } from './registry';
 import type { FeatureId } from '../data/types';
@@ -35,7 +36,7 @@ export function describeFacts(
 }
 
 /** Core commands that are in the vocabulary but not built yet. They report "not available". */
-export const NOT_YET_AVAILABLE: CommandId[] = ['filter.set', 'filter.clear'];
+export const NOT_YET_AVAILABLE: CommandId[] = [];
 
 /**
  * Core commands whose handlers belong to a running mode, not to the session: they need its
@@ -52,6 +53,12 @@ export const REGISTERED_BY_MODE: CommandId[] = [
   'menu.select',
   'menu.pin',
 ];
+
+/**
+ * (M4) Core commands whose handler belongs to the page: `find.open` moves to the page's "Find
+ * by name" field, so the page that has the field registers it (src/find/find.ts).
+ */
+export const REGISTERED_BY_PAGE: CommandId[] = ['find.open'];
 
 export function registerCoreCommands(registry: CommandRegistry, session: Session): () => void {
   const step = (command: 'focus.next' | 'focus.prev'): CommandResult => {
@@ -75,9 +82,9 @@ export function registerCoreCommands(registry: CommandRegistry, session: Session
     const from = session.focusFacts();
     const toId = ids[next]!;
     // The step's distance and bearing were computed in the build step, for the layer's order
-    // or for a neighbor link.
-    const hops = session.scope ? null : session.sequence()[forward ? 'next' : 'prev'];
-    const link = from ? (hops?.[String(from.id)] ?? session.linkBetween(from.id, toId)) : null;
+    // or for a neighbor link. A step that only a filter made has neither, and says neither.
+    const hop = from && !session.scope ? session.hop(from.id, toId, forward) : null;
+    const link = from ? (hop ?? (session.scope ? session.linkBetween(from.id, toId) : null)) : null;
     session.setFocus(toId);
     return {
       kind: 'moved',
@@ -94,6 +101,7 @@ export function registerCoreCommands(registry: CommandRegistry, session: Session
   function changeLayer(command: 'layer.select' | 'layer.next', layerId?: string): CommandResult {
     if (!layerId || !session.scenario.layers.has(layerId))
       return { kind: 'blocked', command, reason: 'unknown-layer' };
+    const filterCleared = session.filter !== null;
     session.setLayer(layerId);
     const first = session.sequence().order[0];
     if (first !== undefined) session.setFocus(first, false);
@@ -104,8 +112,9 @@ export function registerCoreCommands(registry: CommandRegistry, session: Session
       layerId,
       layerName: def.name,
       noun: def.noun,
-      count: session.layer.features.size,
+      count: session.layer.count,
       focus: session.focusFacts(),
+      ...(filterCleared ? { filterCleared } : {}),
     };
   }
 
@@ -128,6 +137,7 @@ export function registerCoreCommands(registry: CommandRegistry, session: Session
         noun: layerDef(c.layerId).noun,
         count: c.ids.length,
       }));
+    const filterCleared = session.filter !== null;
     session.setLayer(layerId);
     const hierarchy = session.layer.hierarchy;
     const parentId = hierarchy.features[String(id)]?.parent ?? null;
@@ -162,6 +172,7 @@ export function registerCoreCommands(registry: CommandRegistry, session: Session
       within,
       inside: counts(session.childrenOf(id)),
       also: counts(also),
+      ...(filterCleared ? { filterCleared } : {}),
     };
   }
 
@@ -297,10 +308,12 @@ export function registerCoreCommands(registry: CommandRegistry, session: Session
         command: 'info.overview',
         layerName: def.name,
         noun: def.noun,
-        count: layer.features.size,
+        count: layer.count,
         cellCount: layer.order.cells.length,
         top: layer.salience.order.slice(0, 3).map((id) => layer.features.get(id)?.label ?? ''),
         basis: layer.salience.basis,
+        // The filter is said on request: here, and on the Filter row of the command menu.
+        ...(session.filter ? { filter: session.filterState()! } : {}),
       };
     },
 
@@ -375,6 +388,44 @@ export function registerCoreCommands(registry: CommandRegistry, session: Session
       const ids = session.scenario.layerIds;
       const next = ids[(ids.indexOf(session.layerId) + 1) % ids.length];
       return changeLayer('layer.next', next);
+    },
+
+    'filter.set': ({ filter: spec }) => {
+      const command = 'filter.set';
+      if (!spec) return { kind: 'blocked', command, reason: 'bad-arguments' };
+      // Which features pass was worked out in the build step (filters.json, near.json).
+      const filter = resolveFilter(session, spec);
+      if (!filter) return { kind: 'blocked', command, reason: 'bad-arguments' };
+      if (filter.ids.size === 0) return { kind: 'blocked', command, reason: 'filter-empty' };
+      const was = session.focusId;
+      session.setFilter(filter);
+      // The focus stays where it is when that place passes. Otherwise it goes to the first
+      // place that does. A mode with no place in focus (between cells) keeps none.
+      const moved = was !== null && !filter.ids.has(was);
+      if (moved) session.setFocus(session.sequence().order[0] ?? null, false);
+      return {
+        kind: 'filter',
+        command,
+        action: 'set',
+        filter: session.filterState()!,
+        focus: session.focusFacts(),
+        moved,
+      };
+    },
+
+    'filter.clear': () => {
+      const command = 'filter.clear';
+      const was = session.filterState();
+      if (!was) return { kind: 'blocked', command, reason: 'no-filter' };
+      session.setFilter(null);
+      return {
+        kind: 'filter',
+        command,
+        action: 'cleared',
+        filter: was,
+        focus: session.focusFacts(),
+        moved: false,
+      };
     },
 
     'mode.help': () => ({ kind: 'help', command: 'mode.help' }),

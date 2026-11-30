@@ -2,7 +2,7 @@
 // command menu, in the starter and the nested scenario (docs/DESIGN.md section 12.5).
 
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 import { openStage, probe } from './helpers';
 
 test.describe('zone navigation', () => {
@@ -93,7 +93,7 @@ test.describe('zone navigation', () => {
     const scenarios = page.getByTestId('scenarios');
     await expect(scenarios.getByRole('listitem').first()).toContainText('(current)');
     await scenarios.getByRole('link', { name: /^Nested/ }).click();
-    await expect(page).toHaveURL(/\/modes\/arrow-picker\?scenario=nested$/);
+    await expect(page).toHaveURL(/\/modes\/arrow-picker\/\?scenario=nested$/);
     await expect(page.locator('.chip')).toHaveText('Nested');
     await scan();
     await page.getByTestId('open-stage').click();

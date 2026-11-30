@@ -8,6 +8,7 @@ import { FOCUS_FALLBACK, contrast } from '../../src/a11y/focus-style';
 import {
   NOT_YET_AVAILABLE,
   REGISTERED_BY_MODE,
+  REGISTERED_BY_PAGE,
   registerCoreCommands,
 } from '../../src/commands/core';
 import { CommandRegistry } from '../../src/commands/registry';
@@ -79,8 +80,10 @@ describe('command registry', () => {
     const { registry } = await setup();
     for (const id of CORE_COMMANDS) {
       // Some core commands need a running mode (the scan timer) and are registered with it.
-      expect(registry.has(id)).toBe(
-        !NOT_YET_AVAILABLE.includes(id) && !REGISTERED_BY_MODE.includes(id),
+      expect(registry.has(id), id).toBe(
+        !NOT_YET_AVAILABLE.includes(id) &&
+          !REGISTERED_BY_MODE.includes(id) &&
+          !REGISTERED_BY_PAGE.includes(id),
       );
     }
   });
@@ -376,8 +379,10 @@ describe('input profiles', () => {
       multiCount: 3,
       multiWindowMs: 1200,
       multiCommand: 'info.describe',
+      multiInput: 'switch2',
     };
     const query = settingsToQuery(custom);
+    expect(query.get('presseson')).toBe('switch2');
     expect(new SettingsStore(settingsFromQuery(query)).get()).toEqual(custom);
     expect(settingsToQuery(DEFAULT_SETTINGS).toString()).toBe('input=keyboard&verbosity=standard');
     // Other parameters are kept, and a setting back at its default is taken out.

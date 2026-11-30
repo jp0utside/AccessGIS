@@ -77,6 +77,30 @@
       "target": 453,
       "targetLabel": "Well 453",
       "question": "Find Well 453, in Woodside, starting from Well 1251, in Half Moon Bay. The layer has 5,673 wells, which have numbers but no names."
+    },
+    {
+      "id": "large-layer-filter",
+      "kind": "A target in a large layer, with a filter",
+      "scenario": "wells",
+      "layer": "wells",
+      "start": 1251,
+      "startLabel": "Well 1251",
+      "target": 453,
+      "targetLabel": "Well 453",
+      "question": "Find Well 453, in Woodside, starting from Well 1251, in Half Moon Bay. Narrow the layer with a filter first: the command menu has Filter.",
+      "uses": "filter"
+    },
+    {
+      "id": "large-layer-find",
+      "kind": "A target in a large layer, with find by name",
+      "scenario": "wells",
+      "layer": "wells",
+      "start": 1251,
+      "startLabel": "Well 1251",
+      "target": 453,
+      "targetLabel": "Well 453",
+      "question": "Find Well 453, starting from Well 1251, in Half Moon Bay, with \"Find by name\": press Slash on the map and type its number.",
+      "uses": "find"
     }
   ]
 }

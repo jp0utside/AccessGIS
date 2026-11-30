@@ -16,7 +16,10 @@ import {
   blockedText,
   capitalize,
   containedByText,
+  countNoun,
   describedText,
+  filterStateText,
+  filterText,
   layerChangedText,
   levelText,
   menuText,
@@ -26,10 +29,12 @@ import {
   viewText,
   whereText,
 } from '../describe/phrases';
+import { commandNeeds, type Kit, type NeedsContext } from '../data/needs';
+import type { Need } from '../data/store';
 import { EXIT_INPUT, SCAN_INPUT, findBinding, inputToken, type Binding } from '../input/profiles';
 import { Scanner } from '../input/scanner';
 import { PressInterpreter } from '../input/timing';
-import type { Settings } from '../session/settings';
+import { patternApplies, type Settings } from '../session/settings';
 import type { Mode, ModeContext } from './types';
 
 /** Keyboard bindings every mode shares. The stage is an application region and lists them. */
@@ -56,6 +61,7 @@ export function commonKeyboardBindings(options: {
     k('b', 'focus.back', 'B', 'Back to the previous place'),
     k('m', 'menu.open', 'M', 'Open the command menu'),
     k('s', 'mode.settings', 'S', 'Open the settings'),
+    k('/', 'find.open', 'Slash', 'Find a place by name'),
   ];
   if (options.zones) {
     bindings.push(
@@ -145,7 +151,17 @@ export const COMMON_COMMANDS: CommandId[] = [
   'info.overview',
   'layer.next',
   'focus.back',
+  // (M4) Narrow the layer, and find a place by its name (docs/DESIGN.md section 13.3).
+  'filter.set',
+  'filter.clear',
+  'find.open',
 ];
+
+/** "Filter: in Pacifica, 212 of 5,673 wells. " when a filter is on, for a mode's first words. */
+export function filterNote(ctx: ModeContext): string {
+  const filter = ctx.session.filterState();
+  return filter ? filterStateText(filter) + ' ' : '';
+}
 
 /** Spoken help built from the bindings: "Right arrow: next cell. Enter: open the cell." */
 export function helpFromBindings(
@@ -206,9 +222,38 @@ export function announceCore(result: CommandResult, ctx: ModeContext, mode: Mode
       return containedByText(result);
     case 'menu':
       return menuText(result, verbosity);
+    case 'filter':
+      // The filter, then where the focus is now.
+      return (
+        filterText(result) +
+        (result.focus ? ' ' + movedText(jumpTo(result.focus, ctx), verbosity) : '')
+      );
+    case 'find':
+      return (
+        'Find by name. ' +
+        capitalize(countNoun(result.count, result.noun)) +
+        ' to search. Type a name, pick a result with the arrow keys, and press Enter.'
+      );
     default:
       return null;
   }
+}
+
+/** A place as a move to it with no step: where the focus is, and its number in the order. */
+export function jumpTo(
+  to: FeatureFacts,
+  ctx: ModeContext,
+): Extract<CommandResult, { kind: 'moved' }> {
+  const ids = ctx.session.orderIds();
+  const at = ids.indexOf(to.id);
+  return {
+    kind: 'moved',
+    command: 'focus.jumpTo',
+    via: 'jump',
+    from: null,
+    to,
+    ...(at === -1 ? {} : { position: { index: at + 1, total: ids.length } }),
+  };
 }
 
 /** The two bindings of a one-switch mode: what the scan timer does and what the switch does. */
@@ -286,6 +331,12 @@ export function renderCore(result: CommandResult, ctx: ModeContext): void {
       surface.fit([result.to.bbox], { from: result.from.point, to: result.to.point });
       showFeature(ctx, result.to, levelKicker(result));
       break;
+    case 'filter':
+      surface.candidate(null);
+      surface.highlight(result.focus);
+      if (result.focus) showFeature(ctx, result.focus, 'Selected ' + result.focus.noun);
+      else ctx.panel.show(null);
+      break;
     case 'view':
       if (result.action === 'zoom' && result.dir) surface.zoom(result.dir);
       else if (result.action === 'pan' && result.direction && result.stepM)
@@ -296,6 +347,50 @@ export function renderCore(result: CommandResult, ctx: ModeContext): void {
       break;
   }
 }
+
+// ---------------------------------------------------------------------------
+// Data on demand (docs/DESIGN.md section 13.2)
+// ---------------------------------------------------------------------------
+
+/**
+ * What a mode must have loaded about a feature before it can show it as the focus: the
+ * feature's own facts, its place in the zone hierarchy when the mode can move up and down
+ * it (the command menu says what is inside), and whatever the mode adds.
+ */
+export function kitOf(mode: Mode, ctx: ModeContext): Kit {
+  const zones = mode.commands.includes('focus.child') || mode.commands.includes('focus.parent');
+  return (layerId, id) => {
+    if (id === null || id === undefined) return [];
+    const needs: Need[] = [
+      { layer: layerId, kind: 'order' },
+      { layer: layerId, kind: 'core', ids: [id] },
+    ];
+    if (zones) needs.push({ layer: layerId, kind: 'hierarchy', ids: [id] });
+    return [...needs, ...(mode.focusNeeds?.(layerId, id, ctx) ?? [])];
+  };
+}
+
+/** Everything a mode needs to say what a command reads. */
+export function needsContext(mode: Mode, ctx: ModeContext): NeedsContext {
+  return {
+    session: ctx.session,
+    kit: kitOf(mode, ctx),
+    menuCommand: (itemId) => ctx.menu.commandOf(itemId),
+    menuPageNeeds: (itemId) => ctx.menu.pageNeedsOf(itemId),
+    modeNeeds: (command, args) => mode.needs?.(command, args, ctx) ?? [],
+  };
+}
+
+/** What must have loaded before a mode is entered: its layer's order, and what it adds. */
+export function enterNeeds(mode: Mode, ctx: ModeContext): Need[] {
+  return [{ layer: ctx.session.layerId, kind: 'order' }, ...(mode.needs?.('enter', {}, ctx) ?? [])];
+}
+
+/** Commands whose data is loaded ahead of time, because they are the likely next steps. */
+const STEPS: CommandId[] = ['focus.next', 'focus.prev'];
+
+/** Said when a command has been waiting for its data this long. */
+const LOADING_SAID_AFTER_MS = 800;
 
 export interface StartOptions {
   /** Handlers for the mode's extension commands. Registered on start, removed on stop. */
@@ -367,6 +462,23 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
     undo.push(registry.register(id as CommandId, handler!));
   }
 
+  // Data on demand: before a command runs, the files it reads are loaded if they are not
+  // here yet. With everything loaded this costs a lookup and the command runs at once.
+  const store = ctx.session.scenario.store;
+  const needs = needsContext(mode, ctx);
+  registry.setGate((id, args) => store.ensure(() => commandNeeds(needs, id, args)));
+  undo.push(() => registry.setGate(null));
+  /** Start loading what the next steps will read, so that they do not have to wait. */
+  const loadAhead = (): void => {
+    store.prefetch(() => [
+      // Only the steps the mode has a key or a switch for.
+      ...STEPS.filter((id) => mode.bindings.some((b) => b.command === id)).flatMap((id) =>
+        commandNeeds(needs, id),
+      ),
+      ...(mode.needs?.('ahead', {}, ctx) ?? []),
+    ]);
+  };
+
   // One-switch auto-scan: a timer runs the command bound to the "scan" input, and the one
   // switch runs the command bound to "switch1".
   const scanner = new Scanner({
@@ -431,7 +543,8 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
     scanner.suspend(true);
     // A press in progress is dropped: its key up will never arrive here.
     presses.reset();
-    scanner.hold(false);
+    queued.length = 0;
+    scanner.hold(registry.isWaiting);
   };
   const onFocusIn = (): void => scanner.suspend(false);
   host.addEventListener('focusout', onFocusOut);
@@ -441,8 +554,20 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
     host.removeEventListener('focusin', onFocusIn);
   });
 
+  /**
+   * Presses made while a command is waiting for its data. What a press does depends on where
+   * the mode is (Enter goes into a cell, or describes a place), so a press is not looked up
+   * until the command before it has run. They then act one by one, in the order they came.
+   */
+  const queued: string[] = [];
+  const QUEUE_LIMIT = 16;
+
   /** Run what an input is bound to, as a plain press. */
   const runBinding = (token: string): void => {
+    if (registry.isWaiting) {
+      if (queued.length < QUEUE_LIMIT) queued.push(token);
+      return;
+    }
     const profile = settings.get().profile;
     if (profile === 'switch1' && scanner.paused) {
       // While the scan is paused the one switch starts it again, and does nothing else.
@@ -467,7 +592,7 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
         scanner.hold(true);
         return;
       }
-      scanner.hold(presses.waiting);
+      scanner.hold(presses.waiting || registry.isWaiting);
       if (event.kind === 'press') {
         runBinding(event.token);
       } else if (event.kind === 'pattern') {
@@ -500,15 +625,22 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
       // thing at a time (a menu page, then the menu) and leaves the map when nothing is open.
       event.preventDefault();
       presses.reset();
-      scanner.hold(false);
+      queued.length = 0;
+      scanner.hold(registry.isWaiting);
       const step = menu.escapeStep();
-      registry.run(step?.command ?? 'mode.exit', step?.args ?? {}, { profile, input: token });
+      registry.run(
+        step?.command ?? 'mode.exit',
+        step?.args ?? {},
+        { profile, input: token },
+        { urgent: true },
+      );
       if (step && profile === 'switch1') scanner.restart();
       return;
     }
     if (!isBound(token)) return;
     event.preventDefault();
-    presses.down(token, event.repeat);
+    // A multi-press pattern can be set on one input. The others then act at once.
+    presses.down(token, event.repeat, patternApplies(settings.get(), event.key));
   };
   const onKeyUp = (event: KeyboardEvent): void => {
     const token = inputToken(event, settings.get().profile);
@@ -526,10 +658,46 @@ export function startMode(mode: Mode, ctx: ModeContext, options: StartOptions = 
       (options.render ?? ((r) => renderCore(r, ctx)))(entry.result);
       const text = mode.announce(entry.result, ctx);
       if (text) announcer.announce(text);
+      // A command that is still waiting has not moved anything yet.
+      if (!(entry.result.kind === 'pending' && entry.result.what === 'data')) loadAhead();
     }),
   );
 
+  // While a command waits for its data the auto-scan stands still, so the next press acts on
+  // what was last said. A wait that goes on is said, once.
+  let loadingNote: ReturnType<typeof setTimeout> | null = null;
+  const clearLoadingNote = (): void => {
+    if (loadingNote !== null) clearTimeout(loadingNote);
+    loadingNote = null;
+  };
+  undo.push(
+    registry.onWaiting((waiting) => {
+      // The presses that were held back act now. One of them may have to wait in turn.
+      while (!waiting && queued.length > 0 && !registry.isWaiting) runBinding(queued.shift()!);
+      if (!waiting && registry.isWaiting) return;
+      scanner.hold(waiting || presses.waiting);
+      clearLoadingNote();
+      if (waiting) {
+        loadingNote = setTimeout(() => {
+          loadingNote = null;
+          announcer.announce('Loading.');
+        }, LOADING_SAID_AFTER_MS);
+      }
+    }),
+    clearLoadingNote,
+    () => void (queued.length = 0),
+  );
+
+  // Once the mode has said where it starts, load what its first steps will read.
+  let stopped = false;
+  queueMicrotask(() => {
+    if (!stopped) loadAhead();
+  });
+
   return () => {
+    stopped = true;
+    // A command that was still waiting for its data does not run after the mode has gone.
+    registry.cancelWaiting();
     while (undo.length) undo.pop()!();
     // No mode leaves the session limited to a result list or to the children of a zone.
     ctx.session.scope = null;
